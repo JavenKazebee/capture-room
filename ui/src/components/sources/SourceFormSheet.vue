@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { ChevronLeft } from '@lucide/vue'
 import { useSourcesStore, type ConfiguredKind, type Source } from '@/stores/sources'
@@ -77,7 +77,12 @@ const ready = ref(false)
 const saving = ref(false)
 const formError = ref<string | null>(null)
 /** Which node to create on (or the edited source's). */
-const nodeId = ref(props.source?.node_id ?? nodes.value.find((n) => n.is_self)?.id ?? nodes.value[0]?.id ?? '')
+const defaultNode = () => nodes.value.find((n) => n.is_self)?.id ?? nodes.value[0]?.id ?? ''
+const nodeId = ref(props.source?.node_id ?? defaultNode())
+// Opened before the node list is in (a fresh load, or reconnecting), the sheet has no node yet.
+watch(defaultNode, (id) => {
+  if (!nodeId.value) nodeId.value = id
+})
 const nodeOptions = computed(() => nodes.value.map((n) => ({ value: n.id, label: nodesStore.labelOf(n.id) })))
 
 /** `null` while picking the type of a new source. */
@@ -258,6 +263,7 @@ onMounted(async () => {
 
 /** What's missing before the node is asked, or null. The node checks the rest. */
 function formProblem(): string | null {
+  if (!nodeId.value) return 'No node to add it to: none is reachable yet.'
   switch (kind.value) {
     case 'file':
       return filePath.value.trim() ? null : 'Choose a file.'

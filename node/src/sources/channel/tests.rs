@@ -1205,3 +1205,89 @@ async fn open_replay_plays_on_into_new_footage() {
     mon.stop().unwrap();
     drop(index);
 }
+
+/// Stopping a replay that follows a live buffer finishes: the clip's teardown
+/// mustn't deadlock with segments being handed to its player.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "real-time (~30 s); run with --ignored"]
+async fn stopping_a_following_replay_finishes() {
+    use crate::api::types::{AudioTestSignal, ReplayCodec, TestSourceConfig, VideoTestPattern};
+    use crate::pipeline::replay::{Index, ReplayLeg};
+    use crate::sources::test::TestSource;
+
+    gst::init().unwrap();
+    let clock = gst::SystemClock::obtain();
+    let sleep = |ms| tokio::time::sleep(Duration::from_millis(ms));
+
+    let camera = TestSource::new(
+        "cam".into(),
+        "cam".into(),
+        TestSourceConfig {
+            pattern: VideoTestPattern::Ball,
+            width: 640,
+            height: 360,
+            fps_num: 30,
+            fps_den: 1,
+            audio_signal: AudioTestSignal::Tone,
+            frequency: 440.0,
+            channels: 2,
+        },
+    );
+    let camera_mon = MonitorPipeline::new(&camera, &MonitorSettingsDto::default(), &clock).unwrap();
+    let dir = std::env::temp_dir().join(format!("cr-replay-stop-{}", uuid::Uuid::new_v4()));
+    let index = Index::create(&dir, gst::ClockTime::from_seconds(60));
+    while camera_mon.video_frames() == 0 {
+        sleep(20).await;
+    }
+    let leg = ReplayLeg::start(&camera_mon, ReplayCodec::Mjpeg, &index, "cam").unwrap();
+    let newest = || index.lock().unwrap().span().map(|(_, b)| b).unwrap();
+    for _ in 0..200 {
+        if index
+            .lock()
+            .unwrap()
+            .span()
+            .is_some_and(|(a, b)| b - a >= gst::ClockTime::from_seconds(3))
+        {
+            break;
+        }
+        sleep(50).await;
+    }
+
+    let src = channel();
+    let playout = src.playout().unwrap().clone();
+    let mon = MonitorPipeline::new(&src, &MonitorSettingsDto::default(), &clock).unwrap();
+    for round in 0..12u64 {
+        let span = Index::clip(&index, newest() - gst::ClockTime::SECOND, None).unwrap();
+        let request = ClipRequest {
+            media_id: "replay:cam".into(),
+            name: "cam".into(),
+            path: dir.to_string_lossy().into(),
+            in_point: span.from,
+            out_point: None,
+            start: None,
+            end: ClipEnd::Hold,
+            rate: 2.0,
+            slate: None,
+            replay: Some(ReplayClip {
+                source_id: "cam".into(),
+                clip_id: None,
+                span,
+            }),
+        };
+        playout.load(request, true).await.unwrap();
+        sleep(700 + round * 150).await;
+        let stopping = tokio::spawn({
+            let playout = playout.clone();
+            async move { playout.stop().await }
+        });
+        tokio::time::timeout(Duration::from_secs(5), stopping)
+            .await
+            .unwrap_or_else(|_| panic!("stop hung in round {round}"))
+            .unwrap();
+    }
+
+    drop(leg);
+    let _ = camera_mon.stop();
+    mon.stop().unwrap();
+    drop(index);
+}

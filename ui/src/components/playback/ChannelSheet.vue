@@ -53,6 +53,8 @@ watch(defaultNode, (id) => {
 const name = ref('')
 const channel = ref<ChannelConfig>(blankChannel())
 const loading = ref(!!props.editing)
+/** The channel couldn't be loaded, or is gone: there's nothing to save over or delete. */
+const unloaded = ref(false)
 const saving = ref(false)
 const error = ref<string | null>(null)
 const confirmDelete = ref(false)
@@ -95,9 +97,11 @@ onMounted(async () => {
       name.value = cfg.name
       channel.value = rest
     } else {
-      error.value = "This channel's settings couldn't be found on its node."
+      unloaded.value = true
+      error.value = 'This channel was deleted.'
     }
   } catch (e) {
+    unloaded.value = true
     error.value = errorMessage(e, "Couldn't load the channel's settings from its node.")
   } finally {
     loading.value = false
@@ -105,7 +109,11 @@ onMounted(async () => {
 })
 
 async function save() {
-  if (saving.value || loading.value) return
+  if (saving.value || loading.value || unloaded.value) return
+  if (!nodeId.value) {
+    error.value = 'No node to add it to: none is reachable yet.'
+    return
+  }
   if (!name.value.trim()) {
     error.value = 'Name is required.'
     return
@@ -160,12 +168,12 @@ async function destroy() {
     description="Plays clips from the node's media library out at a fixed format. Black and silence when nothing plays. It's also a source you can record."
     :error="error ?? unavailable"
     :saving="saving"
-    :no-save="loading"
+    :no-save="loading || unloaded"
     @close="emit('close')"
     @save="save"
   >
     <div v-if="loading" class="text-sm text-muted-foreground">Loading…</div>
-    <div v-else class="grid grid-cols-2 gap-3">
+    <div v-else-if="!unloaded" class="grid grid-cols-2 gap-3">
       <FormField v-if="!editing && nodes.nodes.length > 1" label="Node" class="col-span-2">
         <OptionSelect v-model="nodeId" :options="nodeOptions" />
       </FormField>
@@ -188,7 +196,7 @@ async function destroy() {
         @refresh-decklink="decklink.refresh"
       />
     </div>
-    <template v-if="editing && !loading" #footer-start>
+    <template v-if="editing && !loading && !unloaded" #footer-start>
       <Button
         type="button"
         variant="ghost"

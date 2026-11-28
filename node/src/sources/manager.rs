@@ -694,6 +694,9 @@ impl SourceManager {
             .collect();
         let mut gone = Vec::new();
         let mut added = Vec::new();
+        // Dropped by the Work, off the lock: a channel's player can take a
+        // while to stop, or hang in splitmuxsrc.
+        let mut removed: Vec<Box<dyn Send>> = Vec::new();
         for mut candidate in candidates {
             let id = candidate.id().to_string();
             if self.sources.iter().any(|s| s.id() == id) {
@@ -717,16 +720,21 @@ impl SourceManager {
                 Some(existing) => {
                     candidate.adopt(existing.as_ref());
                     gone.push(id.clone());
+                    removed.push(Box::new(existing));
                 }
                 None => {}
             }
             added.push(id);
             self.sources.push(Arc::from(candidate));
         }
-        gone.extend(old.into_keys());
+        for (id, source) in old {
+            gone.push(id);
+            removed.push(Box::new(source));
+        }
 
         // Tear down first: a changed source restarts under the same id.
         let mut work = self.work();
+        work.drops.extend(removed);
         let teardowns = gone
             .iter()
             .filter_map(|id| self.disconnect(id, &mut work))

@@ -1,7 +1,7 @@
 //! A clip's player pipeline.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -19,17 +19,19 @@ use crate::sources::player::{self, Kind};
 ///               └→ fakesink (any other stream)
 ///
 /// [`Streams`] says which branches the file feeds, once it has prerolled.
+/// Stop the [`Follow`] before setting the player to NULL.
 pub(super) fn build_player(
     clip: &ClipRequest,
     lanes: &Arc<Lanes>,
     mode: &Arc<ModeCell>,
     marks: &Arc<Marks>,
-) -> Result<(gst::Pipeline, Arc<Streams>)> {
+) -> Result<(gst::Pipeline, Arc<Streams>, Follow)> {
     let player = gst::Pipeline::with_name(&format!("channel-player-{}", lanes.id));
     // The program's clock: timestamps map between the two.
     player.use_clock(Some(&lanes.clock()));
+    let follow = Follow::default();
     let decode = match &clip.replay {
-        Some(replay) => replay_source(&player, replay, &lanes.id)?,
+        Some(replay) => replay_source(&player, replay, &lanes.id, &follow)?,
         None => {
             let decode = make_el("uridecodebin", &format!("channel-decode-{}", lanes.id))?;
             decode.set_property("uri", player::uri(&clip.path)?);
@@ -72,7 +74,7 @@ pub(super) fn build_player(
         }
     });
 
-    Ok((player, streams))
+    Ok((player, streams, follow))
 }
 
 /// splitmuxsrc over a replay span's files plus the codec's decoder, exposing
@@ -81,14 +83,19 @@ pub(super) fn build_player(
 ///
 /// splitmuxsrc ─┬→ decoder ─→ "video" ghost pad
 ///              └→ "audio" ghost pad
-fn replay_source(player: &gst::Pipeline, replay: &ReplayClip, id: &str) -> Result<gst::Element> {
+fn replay_source(
+    player: &gst::Pipeline,
+    replay: &ReplayClip,
+    id: &str,
+    follow: &Follow,
+) -> Result<gst::Element> {
     let bin = gst::Bin::with_name(&format!("channel-replay-{id}"));
     let src = make_el("splitmuxsrc", &format!("channel-replay-src-{id}"))?;
     if glib::subclass::signal::SignalId::lookup("add-fragment", src.type_()).is_some() {
         for file in &replay.span.files {
             add_fragment(&src, file);
         }
-        follow_buffer(&src, replay);
+        follow_buffer(&src, replay, follow);
     } else {
         // Before GStreamer 1.26: a fixed list.
         let files = replay.span.files.clone();
@@ -163,7 +170,7 @@ fn add_fragment(src: &gst::Element, file: &str) {
 /// where the buffer did when it was cued. Its seek's stop, if it has an out
 /// point, still ends it there. splitmuxsrc takes files while playing, and
 /// carries on into them without a seam if they come before it runs out.
-fn follow_buffer(src: &gst::Element, replay: &ReplayClip) {
+fn follow_buffer(src: &gst::Element, replay: &ReplayClip, follow: &Follow) {
     let (Some(hold), Some(last), Ok(runtime)) = (
         replay.span.hold.as_ref(),
         replay.span.files.last(),
@@ -173,9 +180,14 @@ fn follow_buffer(src: &gst::Element, replay: &ReplayClip) {
     };
     // Weak: the clip's request holds the segments, not this.
     let (src, hold, mut last) = (src.downgrade(), Arc::downgrade(hold), last.clone());
+    let follow = follow.clone();
     runtime.spawn(async move {
         loop {
             tokio::time::sleep(FOLLOW_EVERY).await;
+            let stopped = follow.lock();
+            if *stopped {
+                return;
+            }
             let (Some(src), Some(hold)) = (src.upgrade(), hold.upgrade()) else {
                 return;
             };
@@ -188,6 +200,22 @@ fn follow_buffer(src: &gst::Element, replay: &ReplayClip) {
             }
         }
     });
+}
+
+/// Stops a player's [`follow_buffer`]. splitmuxsrc deadlocks when add-fragment
+/// runs while it goes to NULL (each waits on the other's part reader), so
+/// stopping waits out a segment being handed over, and none is handed after.
+#[derive(Clone, Default)]
+pub(super) struct Follow(Arc<Mutex<bool>>);
+
+impl Follow {
+    pub(super) fn stop(&self) {
+        *self.lock() = true;
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, bool> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 /// How often a buffer span looks for new segments: a small part of one.

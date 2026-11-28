@@ -10,7 +10,7 @@ use gstreamer::{self as gst, glib, prelude::*};
 use tracing::warn;
 
 use super::lanes::{Lanes, PlayedProgress};
-use super::player::{build_player, Marks};
+use super::player::{build_player, Follow, Marks};
 use super::{LOAD_TIMEOUT, STEP_TIMEOUT};
 use crate::api::types::{ClipEnd, SlateLength, TransportState};
 use crate::pipeline::replay::ReplaySpan;
@@ -173,6 +173,7 @@ impl ModeCell {
 
 struct Clip {
     player: gst::Pipeline,
+    follow: Follow,
     bus_task: tokio::task::JoinHandle<()>,
     serial: u64,
     mode: Arc<ModeCell>,
@@ -232,6 +233,7 @@ impl Clip {
 
 impl Drop for Clip {
     fn drop(&mut self) {
+        self.follow.stop();
         self.bus_task.abort();
         let _ = self.player.set_state(gst::State::Null);
     }
@@ -514,10 +516,10 @@ impl Playout {
             ClipMode::Off
         }));
         let marks = Arc::new(Marks::default());
-        let (player, streams) = build_player(request, &self.lanes, &mode, &marks)?;
+        let (player, streams, follow) = build_player(request, &self.lanes, &mode, &marks)?;
         let bus = player.bus().context("player has no bus")?;
         let mut messages = bus.stream();
-        let mut guard = PlayerGuard(Some(player.clone()));
+        let mut guard = PlayerGuard(Some((player.clone(), follow.clone())));
 
         player
             .set_state(gst::State::Paused)
@@ -552,6 +554,7 @@ impl Playout {
         let slate = self.draw_slate(request).await;
         Ok(Clip {
             player,
+            follow,
             bus_task,
             serial,
             mode,
@@ -996,11 +999,12 @@ impl Playout {
 }
 
 /// Sets a player to NULL on drop unless forgotten, so a failed cue doesn't leave it running.
-struct PlayerGuard(Option<gst::Pipeline>);
+struct PlayerGuard(Option<(gst::Pipeline, Follow)>);
 
 impl Drop for PlayerGuard {
     fn drop(&mut self) {
-        if let Some(p) = self.0.take() {
+        if let Some((p, follow)) = self.0.take() {
+            follow.stop();
             let _ = p.set_state(gst::State::Null);
         }
     }
