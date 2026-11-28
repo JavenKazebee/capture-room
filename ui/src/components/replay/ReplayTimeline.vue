@@ -28,8 +28,12 @@ const emit = defineEmits<{ pick: [us: number] }>()
 const PAGE_AHEAD = 0.1
 /** Easing back to live, ms. */
 const SETTLE_MS = 150
-/** The playhead runs on from a report for at most this long, ms. */
+/** The playhead runs on from its anchor for at most this long, ms: past it, reports have stalled. */
 const MAX_RUN_ON_MS = 500
+/** A report further than this from where the playhead had run to is a jump, µs. */
+const JUMP_US = 250_000
+/** How much of the gap to a report the playhead closes. */
+const CORRECT = 0.2
 
 // The strip runs every frame: its own clock, so only it re-renders.
 const replay = useReplayStore()
@@ -44,19 +48,31 @@ const viewStartAt = (end: number) => {
 /**
  * The node reports the moment shown ten times a second. Drawn as reported, the playhead would
  * stand still and jump between reports while the strip moves every frame, and the strip's end,
- * which follows it near live, would jump with it. So while playing it runs on from the last report.
+ * which follows it near live, would jump with it. So while playing it runs on from an anchor at the
+ * replay's speed. Reports arrive a few ms early or late and fall on frames, so following each one
+ * exactly still shakes, visibly on a short strip: each nudges the anchor only part of the way,
+ * unless it's far off (a seek, another clip).
  */
-const reportedAt = ref(performance.now())
+const anchor = ref<{ us: number; at: number } | null>(null)
+const runOn = (a: { us: number; at: number }, at: number) =>
+  a.us + Math.max(0, Math.min(at - a.at, MAX_RUN_ON_MS)) * 1000 * props.rate
 watch(
-  () => [props.playheadUs, props.playing, props.rate],
-  () => (reportedAt.value = performance.now()),
+  () => [props.playheadUs, props.playing, props.rate] as const,
+  ([us, playing, rate], [, wasPlaying, wasRate]) => {
+    const at = performance.now()
+    const a = anchor.value
+    if (us === null) anchor.value = null
+    else if (!a || !playing || !wasPlaying || rate !== wasRate) anchor.value = { us, at }
+    else {
+      const ran = runOn(a, at)
+      const off = us - ran
+      anchor.value = { us: Math.abs(off) > JUMP_US ? us : ran + off * CORRECT, at }
+    }
+  },
 )
-const playhead = computed(() => {
-  if (props.playheadUs === null || !props.playing) return props.playheadUs
-  // A report late by more than this has stalled: don't run on past it.
-  const since = Math.min(tick.value - reportedAt.value, MAX_RUN_ON_MS)
-  return props.playheadUs + Math.max(0, since) * 1000 * props.rate
-})
+const playhead = computed(() =>
+  props.playing && props.playheadUs !== null && anchor.value ? runOn(anchor.value, tick.value) : props.playheadUs,
+)
 
 /** How far the strip's end is behind now, µs: 0 following live, more while held. */
 const lag = ref(0)
