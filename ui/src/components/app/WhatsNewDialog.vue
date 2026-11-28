@@ -57,11 +57,13 @@ watch(
 
 <template>
   <Dialog v-model:open="open">
-    <DialogContent v-if="shown?.notes" class="sm:max-w-lg">
+    <DialogContent v-if="shown?.notes" class="sm:max-w-lg max-h-[85vh] flex flex-col">
       <DialogHeader>
         <DialogTitle>What's new in <span class="num">{{ shown.latest }}</span></DialogTitle>
       </DialogHeader>
-      <ReleaseNotes :notes="shown.notes" :url="shown.notes_url" />
+      <div class="min-h-0 overflow-y-auto">
+        <ReleaseNotes :notes="shown.notes" :url="shown.notes_url" />
+      </div>
     </DialogContent>
   </Dialog>
 </template>
