@@ -25,7 +25,7 @@ export const CODECS: Record<VideoCodec, string> = {
 export const REPLAY_CODECS: Record<ReplayCodec, { label: string; note: string }> = {
   prores_proxy: { label: 'ProRes 422 Proxy', note: 'About 40 GB an hour at 1080p59.94. Mac only.' },
   h264_intra: {
-    label: 'H.264, every frame a keyframe',
+    label: 'H.264',
     note: "As good a picture as ProRes Proxy's at about 60% of the size: 20–30 GB an hour at 1080p59.94.",
   },
   mjpeg: { label: 'Motion JPEG', note: 'About 40–55 GB an hour at 1080p59.94. Any platform.' },
