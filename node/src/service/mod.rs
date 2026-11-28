@@ -149,7 +149,7 @@ fn set_update_channel(channel: UpdateChannel) -> Result<()> {
         .build()?
         .block_on(async {
             let pool = crate::db::init(&db).await?;
-            crate::db::update_channel_set(&pool, channel).await?;
+            crate::db::config_json_set(&pool, crate::db::UPDATE_CHANNEL, &channel).await?;
             pool.close().await;
             anyhow::Ok(())
         })

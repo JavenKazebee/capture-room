@@ -330,7 +330,9 @@ pub fn spawn_screencast_saver(state: Arc<AppState>) {
         let changed = devices.screencasts.watch();
         loop {
             changed.notified().await;
-            if let Err(e) = db::screencasts_set(&state.db, &devices.screencasts.all()).await {
+            if let Err(e) =
+                db::config_json_set(&state.db, db::SCREENCASTS, &devices.screencasts.all()).await
+            {
                 error!(error = %e, "save screen choices");
             }
         }

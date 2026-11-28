@@ -231,7 +231,7 @@ async fn put_settings(
             .apply_monitor_config(monitor);
     }
     if let Some(channel) = req.update_channel {
-        db::update_channel_set(&state.db, channel).await?;
+        db::config_json_set(&state.db, db::UPDATE_CHANNEL, &channel).await?;
         state.updater.set_channel(channel);
         let state = Arc::clone(&state);
         tokio::spawn(async move { crate::update::check(&state).await });
@@ -287,7 +287,7 @@ async fn put_source_thumbnail(
         mgr.set_thumbnail_hidden(&id, req.hidden);
         mgr.hidden_thumbnails().clone()
     };
-    db::hidden_thumbnails_set(&state.db, &hidden).await?;
+    db::config_json_set(&state.db, db::HIDDEN_THUMBNAILS, &hidden).await?;
     state.emit(&WsEvent::SourcesChanged);
     Ok(Json(()))
 }
@@ -581,7 +581,12 @@ async fn put_decklink_profile(
         return Err(ApiError::NotFound("no such Decklink card"));
     }
     devices.decklink_profiles.set(&card, req.profile);
-    db::decklink_profiles_set(&state.db, &devices.decklink_profiles.all()).await?;
+    db::config_json_set(
+        &state.db,
+        db::DECKLINK_PROFILES,
+        &devices.decklink_profiles.all(),
+    )
+    .await?;
     let work = state.source_manager.write().await.reset_decklink_outputs();
     session::run_work(&state, work).await?;
     rescan_after(&state, "Decklink profile change").await;
