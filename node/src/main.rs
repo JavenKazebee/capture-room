@@ -274,10 +274,10 @@ async fn run(
         .expect("device monitor thread panicked");
     devices
         .decklink_profiles
-        .replace(db::decklink_profiles_get(&pool).await?);
+        .replace(db::config_json_get(&pool, db::DECKLINK_PROFILES).await?);
     devices
         .screencasts
-        .replace(db::screencasts_get(&pool).await?);
+        .replace(db::config_json_get(&pool, db::SCREENCASTS).await?);
     let node_clock = Arc::new(clock::NodeClock::new(&node_id));
     let (leg_failure_tx, leg_failure_rx) = tokio::sync::mpsc::unbounded_channel();
     let (leg_file_tx, leg_file_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -292,7 +292,7 @@ async fn run(
     );
     source_manager.set_node_name(&node_name);
     source_manager.set_ndi_subscriptions(db::ndi_subscriptions_get(&pool).await?);
-    source_manager.set_hidden_thumbnails(db::hidden_thumbnails_get(&pool).await?);
+    source_manager.set_hidden_thumbnails(db::config_json_get(&pool, db::HIDDEN_THUMBNAILS).await?);
     source_manager.set_replay_root(
         replay_root(".replay", &node_id),
         replay_root(".replay-clips", &node_id),
@@ -349,7 +349,7 @@ async fn run(
     session::spawn_screencast_saver(Arc::clone(&state));
     state
         .updater
-        .set_channel(db::update_channel_get(&state.db).await?);
+        .set_channel(db::config_json_get(&state.db, db::UPDATE_CHANNEL).await?);
     update::spawn_checker(Arc::clone(&state));
     // Without a menu bar, nothing else signs a browser in: print a link. A
     // headless Linux service has no window loop to show the menu bar on.
