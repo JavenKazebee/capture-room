@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { Keyboard } from '@lucide/vue'
 import { Kbd } from '@/components/ui/kbd'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -10,6 +11,8 @@ defineProps<{
   /** Shortcut rows for the keyboard tooltip: keys, then what they do. */
   shortcuts?: [keys: string[], action: string][]
 }>()
+
+const helpOpen = ref(false)
 </script>
 
 <template>
@@ -17,9 +20,12 @@ defineProps<{
     <div class="flex items-center gap-2 min-w-0">
       <h1 class="text-sm font-semibold tracking-tight">{{ title }}</h1>
       <span v-if="count !== undefined" class="num text-xs text-muted-foreground">{{ count }}</span>
-      <Tooltip v-if="shortcuts?.length">
+      <!-- reka-ui closes a tooltip when its trigger is clicked and won't reopen it until the
+           pointer leaves and comes back. This icon does nothing else, so a click opens the
+           help instead (which also makes it reachable by touch). -->
+      <Tooltip v-if="shortcuts?.length" v-model:open="helpOpen" disable-closing-trigger>
         <TooltipTrigger as-child>
-          <button class="size-5 grid place-items-center rounded text-muted-foreground hover:text-foreground" aria-label="Keyboard shortcuts">
+          <button type="button" @click="helpOpen = true" class="size-5 grid place-items-center rounded text-muted-foreground hover:text-foreground" aria-label="Keyboard shortcuts">
             <Keyboard class="size-3.5" />
           </button>
         </TooltipTrigger>
