@@ -21,6 +21,7 @@ use gstreamer::{self as gst, prelude::*};
 use tracing::{info, warn};
 
 use super::monitor::MonitorPipeline;
+use super::profile::{available, VideoEncoder};
 use super::timecode::stamp_time_of_day;
 use super::{
     audio_hold_queue, capsfilter, first_that_builds, make_el, mark_prores_keyframes, pcm_tail,
@@ -36,11 +37,12 @@ pub const SEGMENT: gst::ClockTime = gst::ClockTime::SECOND;
 const GAP: gst::ClockTime = gst::ClockTime::from_mseconds(100);
 
 impl ReplayCodec {
-    pub fn encoders(self) -> &'static [&'static str] {
+    pub fn encoders(self) -> &'static [VideoEncoder] {
+        use VideoEncoder::*;
         match self {
-            Self::ProresProxy => &["vtenc_prores", "avenc_prores_ks"],
-            Self::H264Intra => &["vtenc_h264", "x264enc"],
-            Self::Mjpeg => &["jpegenc"],
+            Self::ProresProxy => &[VtProRes, ProResKs],
+            Self::H264Intra => &[VtH264, X264],
+            Self::Mjpeg => &[Jpeg],
         }
     }
 
@@ -61,9 +63,8 @@ impl ReplayCodec {
     /// Missing decoder elements, plus every encoder when none is present.
     pub fn missing(self) -> Vec<&'static str> {
         let mut list = crate::plugins::missing(self.decoder());
-        let encoders = crate::plugins::missing(self.encoders());
-        if encoders.len() == self.encoders().len() {
-            list.extend(encoders);
+        if available(self.encoders()).next().is_none() {
+            list.extend(self.encoders().iter().map(|e| e.element()));
         }
         list
     }
@@ -362,7 +363,7 @@ fn remove_dir(dir: &Path) {
 pub struct ReplayLeg {
     /// Dropping it loses the segment being written (it has no index yet).
     consumer: ConsumerPipeline,
-    encoder: &'static str,
+    encoder: VideoEncoder,
 }
 
 impl ReplayLeg {
@@ -391,20 +392,21 @@ impl ReplayLeg {
             i.dir.clone()
         };
         std::fs::create_dir_all(&dir).with_context(|| format!("can't create {}", dir.display()))?;
-        if codec.encoders().is_empty() {
+        let encoders: Vec<_> = available(codec.encoders()).collect();
+        if encoders.is_empty() {
             return Err(anyhow!("no encoder for {codec:?}"));
         }
-        let mut leg = first_that_builds(codec.encoders(), |encoder| {
+        let mut leg = first_that_builds(&encoders, |encoder| {
             Self::build(codec, encoder, index, name, &clock, base)
         })?;
         leg.consumer.connect(monitor)?;
-        info!(name, encoder = leg.encoder, "replay buffer recording");
+        info!(name, encoder = leg.encoder(), "replay buffer recording");
         Ok(leg)
     }
 
     fn build(
         codec: ReplayCodec,
-        encoder: &'static str,
+        encoder: VideoEncoder,
         index: &ReplayIndex,
         name: &str,
         clock: &gst::Clock,
@@ -470,17 +472,17 @@ impl ReplayLeg {
             last.static_pad("src")
                 .context("src pad")?
                 .link(&sink_pad)
-                .with_context(|| format!("link {encoder} into .mov"))?;
+                .with_context(|| format!("link {} into .mov", encoder.element()))?;
         }
 
         share_clock(pipeline, clock, base);
         start_or_reason(pipeline, error, "replay buffer failed to start")
-            .map_err(|reason| anyhow!("{encoder}: {reason}"))?;
+            .map_err(|reason| anyhow!("{}: {reason}", encoder.element()))?;
         Ok(Self { consumer, encoder })
     }
 
     pub fn encoder(&self) -> &'static str {
-        self.encoder
+        self.encoder.element()
     }
 
     pub fn dropped_frames(&self) -> u64 {
@@ -494,14 +496,14 @@ impl ReplayLeg {
 
 /// `encoder` set up for `codec`'s all-intra segments, with the elements
 /// around it: from after `videoconvert` to what splitmuxsink takes.
-fn video_encoder(codec: ReplayCodec, encoder: &'static str) -> Result<Vec<gst::Element>> {
+fn video_encoder(codec: ReplayCodec, encoder: VideoEncoder) -> Result<Vec<gst::Element>> {
     let mut video = Vec::new();
-    let venc = make_el(encoder, "venc")?;
+    let venc = make_el(encoder.element(), "venc")?;
     let set = |k: &str, v: &str| set_property(&venc, k, v);
     match encoder {
-        "vtenc_prores" => mark_prores_keyframes(&venc)?,
-        "avenc_prores_ks" => set("profile", "proxy")?,
-        "vtenc_h264" => {
+        VideoEncoder::VtProRes => mark_prores_keyframes(&venc)?,
+        VideoEncoder::ProResKs => set("profile", "proxy")?,
+        VideoEncoder::VtH264 => {
             set("realtime", "true")?;
             set("allow-frame-reordering", "false")?;
             set("max-keyframe-interval", "1")?;
@@ -509,7 +511,7 @@ fn video_encoder(codec: ReplayCodec, encoder: &'static str) -> Result<Vec<gst::E
             // is ignored when every frame is a keyframe.
             set("quality", "0.75")?;
         }
-        "x264enc" => {
+        VideoEncoder::X264 => {
             set("key-int-max", "1")?;
             set("speed-preset", "superfast")?;
             set("pass", "qual")?;
@@ -518,7 +520,7 @@ fn video_encoder(codec: ReplayCodec, encoder: &'static str) -> Result<Vec<gst::E
             // lift the cap so the quantizer alone sets the quality.
             set("bitrate", "2048000")?;
         }
-        "jpegenc" => {
+        VideoEncoder::Jpeg => {
             // jpegdec reads JPEG as full-range BT.601; limited-range
             // BT.709 input comes back with lifted blacks and shifted
             // colours.
@@ -531,12 +533,13 @@ fn video_encoder(codec: ReplayCodec, encoder: &'static str) -> Result<Vec<gst::E
             )?);
             set("quality", "85")?;
         }
-        _ => {}
+        // Not in any codec's list: they have no all-intra setup here.
+        other => return Err(anyhow!("{} can't record a replay buffer", other.element())),
     }
     video.push(venc);
     match codec {
         // vtenc_prores picks its profile from downstream caps.
-        ReplayCodec::ProresProxy if encoder == "vtenc_prores" => video.push(capsfilter(
+        ReplayCodec::ProresProxy if encoder == VideoEncoder::VtProRes => video.push(capsfilter(
             "venc-out-caps",
             gst::Caps::builder("video/x-prores")
                 .field("variant", "proxy")

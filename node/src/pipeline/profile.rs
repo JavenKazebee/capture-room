@@ -317,8 +317,9 @@ pub struct RecordingProfile {
     pub slate: Option<super::slate::LegSlate>,
 }
 
-/// A video encoder element. A leg uses the first of
-/// [`RecordingProfile::encoders`] that builds.
+/// A video encoder element. A recording leg uses the first of
+/// [`RecordingProfile::encoders`] that builds; replay buffers and live
+/// outputs pick from their own lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VideoEncoder {
     X264,
@@ -344,6 +345,8 @@ pub enum VideoEncoder {
     QsvH265,
     /// Media Foundation (Windows): the GPU vendor's encoder, whichever GPU.
     MfH264,
+    /// Motion JPEG, for replay buffers only.
+    Jpeg,
     Uncompressed,
 }
 
@@ -372,6 +375,7 @@ impl VideoEncoder {
             Self::QsvH264 => "qsvh264enc",
             Self::QsvH265 => "qsvh265enc",
             Self::MfH264 => "mfh264enc",
+            Self::Jpeg => "jpegenc",
             Self::Uncompressed => "identity",
         }
     }
@@ -429,15 +433,22 @@ pub const DEFAULT_QUALITY: u8 = 70;
 /// Every encoder recording can use that this node has, by element name.
 pub fn available_encoders() -> Vec<String> {
     use VideoEncoder::*;
-    [
+    available(&[
         VtH264, VtH265, VtProRes, NvH264, NvH265, VaH264, VaH265, AmfH264, AmfH265, QsvH264,
         QsvH265, MfH264, X264, X265, Vp9, ProResKs,
-    ]
-    .into_iter()
-    .map(VideoEncoder::element)
-    .filter(|name| crate::plugins::has(name))
-    .map(String::from)
+    ])
+    .map(|e| e.element().to_string())
     .collect()
+}
+
+/// Those of `encoders` this node has, in order. Recording, replay and live
+/// outputs all check through here, so a Media Foundation encoder that is
+/// only Windows' software one counts as missing for each of them.
+pub fn available(encoders: &[VideoEncoder]) -> impl Iterator<Item = VideoEncoder> + '_ {
+    encoders
+        .iter()
+        .copied()
+        .filter(|e| crate::plugins::has(e.element()))
 }
 
 /// Whether a node with `available` encoders has one `profile` can use.

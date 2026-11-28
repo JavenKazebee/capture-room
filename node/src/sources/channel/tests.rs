@@ -80,7 +80,7 @@ fn outputs_need_their_elements() {
     let cfg = with_outputs(vec![srt("srt://:9000")]);
     let err = validate(&cfg, "c", &[], |e| e != "srtsink").unwrap_err();
     assert!(err.contains("srtsink"), "{err}");
-    let no_h264 = |e: &str| !output::LIVE_H264.contains(&e);
+    let no_h264 = |e: &str| output::LIVE_H264.iter().all(|h| h.element() != e);
     assert!(validate(&cfg, "c", &[], no_h264).is_err());
     let ndi = with_outputs(vec![OutputConfig::Ndi { ndi_name: None }]);
     assert!(validate(&ndi, "c", &[], |e| e != "ndisink").is_err());

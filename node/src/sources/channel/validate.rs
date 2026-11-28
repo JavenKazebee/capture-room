@@ -176,7 +176,7 @@ fn needs(kind: &str, elements: &[&str], available: &dyn Fn(&str) -> bool) -> Res
 
 /// `kind` outputs need one of the live H.264 encoders.
 fn needs_h264(kind: &str, available: &dyn Fn(&str) -> bool) -> Result<(), String> {
-    if output::LIVE_H264.iter().any(|e| available(e)) {
+    if output::LIVE_H264.iter().any(|e| available(e.element())) {
         return Ok(());
     }
     Err(format!(
