@@ -905,9 +905,9 @@ fn no_multiview_flags() -> glib::SendValue {
     // SAFETY: the type getter registers the flagset type; the value is
     // initialized to that type before it's set, and owns its GValue.
     unsafe {
-        let ty: glib::Type = from_glib(gstreamer_video_sys::gst_video_multiview_flagset_get_type());
+        let ty: glib::Type = from_glib(gst_video::ffi::gst_video_multiview_flagset_get_type());
         let mut value = glib::Value::from_type(ty);
-        gstreamer_sys::gst_value_set_flagset(value.to_glib_none_mut().0, 0, u32::MAX);
+        gst::ffi::gst_value_set_flagset(value.to_glib_none_mut().0, 0, u32::MAX);
         glib::SendValue::unsafe_from(value.into_raw())
     }
 }
