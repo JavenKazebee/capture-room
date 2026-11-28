@@ -180,10 +180,18 @@ function onDragEnd() {
   dragKey.value = dropKey.value = null
 }
 
-const tagOptions = computed(() => [
-  { value: 'all', label: 'All tags' },
-  ...layout.allTags.map((t) => ({ value: t, label: t })),
-])
+/** A chip per tag in use: how many shown feeds have it, and whether they're all selected. */
+const tagChips = computed(() =>
+  layout.allTags.map((tag) => {
+    const keys = desk.taggedKeys(tag)
+    return { tag, count: keys.length, on: keys.length > 0 && keys.every((k) => desk.selected.has(k)) }
+  }),
+)
+
+/** Tiles give their tags a row when any shown feed has one, so every caption stays the same height. */
+const tagRow = computed(() => desk.visible.some((s) => layout.tagsOf(s.key).length))
+// Fitting measures a caption, which the tag row changes without changing the tile count.
+watch(tagRow, () => fit.measure(gridEl.value?.querySelector('[data-feed-tile]')), { flush: 'post' })
 
 const adding = ref(false)
 
@@ -221,6 +229,8 @@ const tileSizeModel = computed({
 const SHORTCUTS: [string[], string][] = [
   [[shortcut('Click')], 'Add or remove a feed from the selection'],
   [['Shift', 'Click'], 'Select a range'],
+  [['Shift', 'Click a tag'], "Add the tag's feeds to the selection"],
+  [['Click a selected tag'], "Deselect the tag's feeds"],
   [[shortcut('A')], 'Select all visible feeds'],
   [['←', '→', '↑', '↓'], 'Move between feeds'],
   [['Space'], 'Record or stop the focused feed'],
@@ -367,7 +377,6 @@ useViewKeys((e) => {
       </ToggleGroup>
       <OptionSelect v-if="nodes.nodes.length > 1" v-model="desk.nodeFilter" :options="nodeOptions" class="h-7 w-32 text-xs" />
       <OptionSelect v-if="typeOptions.length > 2" v-model="desk.typeFilter" :options="typeOptions" class="h-7 w-28 text-xs" />
-      <OptionSelect v-if="layout.allTags.length" v-model="desk.tagFilter" :options="tagOptions" class="h-7 w-32 text-xs" />
 
       <template #view>
         <DropdownMenu>
@@ -410,6 +419,23 @@ useViewKeys((e) => {
     <!-- The pane takes its width from the grid, whose fitting measures what's left. -->
     <div class="flex-1 min-h-0 flex">
       <div class="flex-1 min-w-0 flex flex-col">
+        <!-- Outside the scroller, which fitting measures. Chips select feeds; they never hide any. -->
+        <div v-if="tagChips.length && !expanded" class="flex flex-wrap items-center gap-1.5 px-4 pt-3 -mb-1" role="group" aria-label="Select by tag">
+          <button
+            v-for="c in tagChips"
+            :key="c.tag"
+            type="button"
+            class="inline-flex items-center gap-1 h-6 rounded-full border px-2 text-xs transition-colors disabled:opacity-40 disabled:pointer-events-none"
+            :class="c.on ? 'bg-primary/15 border-primary text-primary' : 'text-muted-foreground hover:text-foreground hover:border-foreground/40'"
+            :disabled="!c.count"
+            :aria-pressed="c.on"
+            :title="c.on ? `Deselect feeds tagged ${c.tag}` : `Select feeds tagged ${c.tag} (Shift-click adds them)`"
+            @click="desk.toggleTag(c.tag, $event.shiftKey)"
+          >
+            <Tag class="size-3" /> {{ c.tag }}
+            <span class="num text-[10px] text-muted-foreground">{{ c.count }}</span>
+          </button>
+        </div>
         <div v-if="expanded" class="flex-1 min-h-0 p-4">
           <ExpandedFeed ref="expandedView" :source="expanded" @close="expandedKey = null" />
         </div>
@@ -445,6 +471,7 @@ useViewKeys((e) => {
               :key="source.key"
               :source="source"
               :tab-stop="source.key === tabStopKey"
+              :tag-row="tagRow"
               :dragging="source.key === dragKey"
               :drop-side="dropSideOf(source.key)"
               @expand="expand(source.key)"

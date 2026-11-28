@@ -71,7 +71,7 @@ function remove(tag: string) {
         </button>
       </span>
     </div>
-    <p v-else class="text-xs text-muted-foreground">No tags yet. Feeds that share a tag can be filtered, selected and recorded together.</p>
+    <p v-else class="text-xs text-muted-foreground">No tags yet. Feeds that share a tag can be selected and recorded together.</p>
     <form class="flex gap-1.5" @submit.prevent="add(draft)">
       <Input v-model="draft" placeholder="Add a tag" maxlength="40" class="h-7 text-xs" aria-label="New tag" />
     </form>

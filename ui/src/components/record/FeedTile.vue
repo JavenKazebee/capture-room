@@ -22,8 +22,15 @@ import TallyBadge from '@/components/common/TallyBadge.vue'
 /**
  * `tabStop`: the one tile Tab lands on (roving tabindex). `dragging`: this tile is being moved.
  * `dropSide`: a dragged tile would land here, before or after this one.
+ * `tagRow`: show a row for tags, even an empty one, so this caption matches tiles that have tags.
  */
-const props = defineProps<{ source: Source; tabStop?: boolean; dragging?: boolean; dropSide?: 'before' | 'after' | null }>()
+const props = defineProps<{
+  source: Source
+  tabStop?: boolean
+  dragging?: boolean
+  dropSide?: 'before' | 'after' | null
+  tagRow?: boolean
+}>()
 const emit = defineEmits<{ expand: [] }>()
 
 const desk = useRecordDeskStore()
@@ -290,6 +297,16 @@ watch(session, (now, prev) => {
                   <Info class="size-3.5" />
                 </button>
               </PopoverTrigger>
+            </span>
+          </div>
+
+          <div v-if="tagRow" class="h-4 -mt-0.5 flex gap-1 overflow-hidden" :title="tags.join(', ')">
+            <span
+              v-for="t in tags"
+              :key="t"
+              class="shrink-0 max-w-full truncate rounded-sm bg-secondary px-1.5 text-[10px] leading-4 text-secondary-foreground"
+            >
+              {{ t }}
             </span>
           </div>
 

@@ -5,7 +5,8 @@ import { ChevronLeft } from '@lucide/vue'
 import { useSourcesStore, type ConfiguredKind, type Source } from '@/stores/sources'
 import { nodeAddress, useNodesStore } from '@/stores/nodes'
 import { notifyError } from '@/lib/notify'
-import { errorMessage } from '@/composables/useApi'
+import { errorMessage, sourceKey } from '@/composables/useApi'
+import { useLayoutStore } from '@/stores/layout'
 import { withPairedAudio } from '@/lib/deviceAudio'
 import { generateToken } from '@/composables/useAuth'
 import { useNodeDevices } from '@/composables/useNodeDevices'
@@ -30,12 +31,14 @@ import DeviceFields, { PORTAL_SCREEN } from './DeviceFields.vue'
 import DecklinkFields from './DecklinkFields.vue'
 import WhipFields from './WhipFields.vue'
 import LtcChannelField from './LtcChannelField.vue'
+import TagsField from './TagsField.vue'
 
 /** Add or edit (`source`) a configured source. Mount with `v-if`; an edit opens once its config arrives. Channels are set up in Playback. */
 const props = defineProps<{ source: Source | null }>()
 const emit = defineEmits<{ close: [] }>()
 
 const store = useSourcesStore()
+const layout = useLayoutStore()
 const nodesStore = useNodesStore()
 const nodes = computed(() => nodesStore.reachable)
 
@@ -88,6 +91,9 @@ const nodeOptions = computed(() => nodes.value.map((n) => ({ value: n.id, label:
 /** `null` while picking the type of a new source. */
 const kind = ref<Kind | null>(null)
 const name = ref('')
+/** Kept on the controller with the Record layout, not on the node: saved after the source. */
+const savedTags = props.source ? layout.tagsOf(props.source.key) : []
+const tags = ref([...savedTags])
 const test = ref<TestSourceConfig>({
   pattern: 'smpte',
   width: 1920,
@@ -320,6 +326,14 @@ async function save() {
     const saved = props.source
       ? await store.updateSource(nodeId.value, props.source.id, req)
       : await store.createSource(nodeId.value, req)
+    const lower = (l: string[]) => new Set(l.map((t) => t.toLowerCase()))
+    const was = lower(savedTags)
+    const now = lower(tags.value)
+    await layout.changeTags(
+      [sourceKey(nodeId.value, saved.id)],
+      tags.value.filter((t) => !was.has(t.toLowerCase())),
+      savedTags.filter((t) => !now.has(t.toLowerCase())),
+    )
     toast.success(`${props.source ? 'Saved' : 'Added'} ${saved.name}`)
     emit('close')
     return saved
@@ -400,6 +414,12 @@ async function save() {
         v-model="ltcChannel"
         :channels="liveChannels"
       />
+
+      <!-- Not a FormField: its <label> would pass clicks on "Tags" to the first chip's remove button. -->
+      <div v-if="kind" class="col-span-2 flex flex-col gap-1" role="group" aria-labelledby="source-tags-label">
+        <span id="source-tags-label" class="text-xs text-muted-foreground">Tags</span>
+        <TagsField v-model="tags" />
+      </div>
     </div>
   </EditSheet>
 </template>

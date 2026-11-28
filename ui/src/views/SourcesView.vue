@@ -2,11 +2,12 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
-import { Eye, EyeOff, MonitorPlay, Pencil, Plus, Radio, RadioTower, RefreshCw, Trash2 } from '@lucide/vue'
+import { Eye, EyeOff, MonitorPlay, Pencil, Plus, Radio, RadioTower, RefreshCw, Tag, Trash2 } from '@lucide/vue'
 import { CONFIGURED_TYPES, useSourcesStore, type Source } from '@/stores/sources'
 import { useNodesStore } from '@/stores/nodes'
 import { useRecordingsStore } from '@/stores/recordings'
 import { useRecordDeskStore } from '@/stores/recordDesk'
+import { useLayoutStore } from '@/stores/layout'
 import { notifyError } from '@/lib/notify'
 import { registerCommands } from '@/composables/useCommands'
 import { useQueryAction } from '@/composables/useQueryAction'
@@ -21,6 +22,8 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import TagEditor from '@/components/record/TagEditor.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import ToolbarField from '@/components/common/ToolbarField.vue'
 import ToolbarSearch from '@/components/common/ToolbarSearch.vue'
@@ -41,6 +44,7 @@ const store = useSourcesStore()
 const nodesStore = useNodesStore()
 const recordings = useRecordingsStore()
 const desk = useRecordDeskStore()
+const layout = useLayoutStore()
 const router = useRouter()
 
 const scanning = ref(false)
@@ -74,6 +78,7 @@ const columns: Column<Source>[] = [
   { id: 'status', label: 'Status', value: (s) => STATUS_ORDER[status(s).key], class: 'w-px' },
   { id: 'name', label: 'Name', value: (s) => s.display_name, alwaysVisible: true, class: 'min-w-40' },
   { id: 'type', label: 'Type', value: (s) => s.source_type, class: 'w-px' },
+  { id: 'tags', label: 'Tags', value: (s) => layout.tagsOf(s.key).join(', ') || null, class: 'min-w-40' },
   { id: 'node', label: 'Node', value: (s) => nodesStore.nameOf(s.node_id), hiddenByDefault: true },
   { id: 'resolution', label: 'Resolution', value: (s) => (s.capabilities ? s.capabilities.max_width * s.capabilities.max_height : null), class: 'num whitespace-nowrap' },
   { id: 'fps', label: 'FPS', value: (s) => (s.capabilities ? s.capabilities.fps_num / s.capabilities.fps_den : null), class: 'num whitespace-nowrap' },
@@ -239,6 +244,25 @@ onMounted(() => store.ensureLoaded())
         </Badge>
         <Badge v-else variant="secondary" class="uppercase">{{ row.source_type }}</Badge>
       </template>
+      <template #cell-tags="{ row }">
+        <!-- Edits straight away, as on Record; NDI sources have no sheet to edit them in. -->
+        <Popover>
+          <PopoverTrigger as-child>
+            <button
+              class="group flex flex-wrap items-center gap-1 rounded px-1 -mx-1 py-0.5 text-left hover:bg-accent"
+              :aria-label="`Tags for ${row.display_name}`"
+            >
+              <span v-for="t in layout.tagsOf(row.key)" :key="t" class="rounded-sm bg-secondary px-1.5 text-xs leading-5 whitespace-nowrap">{{ t }}</span>
+              <span v-if="!layout.tagsOf(row.key).length" class="text-xs text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">
+                Add tag
+              </span>
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="start" class="w-72 p-3">
+            <TagEditor :keys="[row.key]" />
+          </PopoverContent>
+        </Popover>
+      </template>
       <template #cell-node="{ row }">{{ nodesStore.labelOf(row.node_id) }}</template>
       <template #cell-resolution="{ row }">
         <template v-if="row.capabilities">{{ resolutionLabel(row.capabilities) }}</template>
@@ -314,6 +338,14 @@ onMounted(() => store.ensureLoaded())
     </DataTable>
 
     <BulkActionBar :count="checked.count.value" @clear="checked.clearSelection()">
+      <Popover>
+        <PopoverTrigger as-child>
+          <Button variant="outline" size="sm" class="h-7 gap-1.5 text-xs"><Tag class="size-3.5" /> Tags</Button>
+        </PopoverTrigger>
+        <PopoverContent side="top" class="w-72 p-3">
+          <TagEditor :keys="[...checked.selected.value]" />
+        </PopoverContent>
+      </Popover>
       <Button variant="destructive" size="sm" class="h-7 gap-1.5 text-xs" @click="bulkDeleting = true">
         <Trash2 class="size-3.5" /> Delete
       </Button>
