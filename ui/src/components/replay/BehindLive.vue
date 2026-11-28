@@ -41,6 +41,7 @@ const trend = computed(() => {
 <template>
   <span class="flex flex-col items-end">
     <span>{{ behind === null ? '–' : `−${formatClock(behind)}` }}</span>
-    <span v-if="trend" class="text-[10px] font-sans leading-none" :class="trend.tone">{{ trend.text }}</span>
+    <!-- Its line is kept while there's no trend, so pausing doesn't move what's below. -->
+    <span class="text-[10px] font-sans leading-none" :class="trend?.tone">{{ trend?.text ?? '\u00a0' }}</span>
   </span>
 </template>
