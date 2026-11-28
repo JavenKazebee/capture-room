@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useStorage } from '@vueuse/core'
 import { useViewKeys } from '@/composables/useViewKeys'
-import { ChevronLeft, ChevronRight, History, Pause, Play, Rewind, Save, Settings2, Square, X } from '@lucide/vue'
+import { ChevronLeft, ChevronRight, History, Pause, Play, Rewind, Save, Settings2, SkipForward, Square, X } from '@lucide/vue'
 import { useSourcesStore } from '@/stores/sources'
 import { useNodesStore } from '@/stores/nodes'
 import { usePlayoutStore } from '@/stores/playout'
@@ -140,6 +140,7 @@ const KEYS: { keys: string[]; show: string[]; help: string; shift?: boolean; pre
     run: (key) => ctl.nudgeRate(key === 'arrowup' ? 1 : -1),
   },
   { keys: ['i', 'o'], show: ['I', 'O'], help: 'Mark in / out at the frame shown', run: (key) => ctl.mark(key === 'i' ? 'in' : 'out') },
+  { keys: ['end'], show: ['End'], help: 'Jump to live: play from the newest frame at 100%', prevent: true, run: () => ctl.goLive() },
   { keys: ['enter'], show: ['Enter'], help: 'Play from in to out', prevent: true, run: () => ctl.playMarked() },
   { keys: ['s'], show: ['S'], help: 'Save in → out as a clip', shift: false, run: () => ctl.saveMarked(false) },
   { keys: ['s'], show: ['Shift', 'S'], help: 'Save in → out on every angle, as one clip', shift: true, run: () => ctl.saveMarked(true) },
@@ -245,6 +246,16 @@ onMounted(() => sources.ensureLoaded())
               <Button size="icon" variant="outline" class="size-8" :disabled="!showing" title="Step forward a frame (→)" aria-label="Step forward a frame" @click="ctl.step(1)">
                 <ChevronRight class="size-4" />
               </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                class="h-8 gap-1.5"
+                :disabled="!angle"
+                title="Jump to live: play from the newest frame at 100% (End)"
+                @click="ctl.goLive"
+              >
+                <SkipForward class="size-3.5" /> Live
+              </Button>
               <Button size="sm" variant="outline" class="h-8 gap-1.5" :disabled="!status?.clip" title="Stop: back to black (Esc)" @click="ctl.stop">
                 <Square class="size-3 fill-current" /> Stop
               </Button>
@@ -295,6 +306,7 @@ onMounted(() => sources.ensureLoaded())
               :playhead-us="showing?.us ?? null"
               :playhead-other="!!showing && showing.key !== angle.source.key"
               :playing="playing && !!showing"
+              :rate="showing?.rate ?? 1"
               :in-us="inUs"
               :out-us="outUs"
               @pick="ctl.pick"

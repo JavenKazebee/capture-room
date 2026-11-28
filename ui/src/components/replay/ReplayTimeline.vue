@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRafFn } from '@vueuse/core'
 import { useReplayStore, type ReplayBuffer } from '@/stores/replay'
 
@@ -17,6 +17,8 @@ const props = defineProps<{
   playheadOther: boolean
   /** A replay is playing: hold the strip still. */
   playing: boolean
+  /** Its speed, to run the playhead on between reports. */
+  rate: number
   inUs: number | null
   outUs: number | null
 }>()
@@ -26,6 +28,8 @@ const emit = defineEmits<{ pick: [us: number] }>()
 const PAGE_AHEAD = 0.1
 /** Easing back to live, ms. */
 const SETTLE_MS = 150
+/** The playhead runs on from a report for at most this long, ms. */
+const MAX_RUN_ON_MS = 500
 
 // The strip runs every frame: its own clock, so only it re-renders.
 const replay = useReplayStore()
@@ -37,6 +41,23 @@ const viewStartAt = (end: number) => {
   const start = replay.span(props.buffer, tick.value)?.start ?? end - 10_000_000
   return props.windowSecs === null ? Math.min(start, end - 10_000_000) : end - props.windowSecs * 1_000_000
 }
+/**
+ * The node reports the moment shown ten times a second. Drawn as reported, the playhead would
+ * stand still and jump between reports while the strip moves every frame, and the strip's end,
+ * which follows it near live, would jump with it. So while playing it runs on from the last report.
+ */
+const reportedAt = ref(performance.now())
+watch(
+  () => [props.playheadUs, props.playing, props.rate],
+  () => (reportedAt.value = performance.now()),
+)
+const playhead = computed(() => {
+  if (props.playheadUs === null || !props.playing) return props.playheadUs
+  // A report late by more than this has stalled: don't run on past it.
+  const since = Math.min(tick.value - reportedAt.value, MAX_RUN_ON_MS)
+  return props.playheadUs + Math.max(0, since) * 1000 * props.rate
+})
+
 /** How far the strip's end is behind now, µs: 0 following live, more while held. */
 const lag = ref(0)
 useRafFn(({ delta }) => {
@@ -46,9 +67,9 @@ useRafFn(({ delta }) => {
   const now = nowUs.value
   if (props.playing) {
     let end = Math.min(held, now)
-    if (props.playheadUs !== null) {
+    if (playhead.value !== null) {
       const ahead = (end - viewStartAt(end)) * PAGE_AHEAD
-      end = Math.max(end, Math.min(now, props.playheadUs + ahead))
+      end = Math.max(end, Math.min(now, playhead.value + ahead))
     }
     lag.value = now - end
   } else {
@@ -104,7 +125,7 @@ function up() {
   dragging.value = null
   emit('pick', us)
 }
-const head = computed(() => dragging.value ?? props.playheadUs)
+const head = computed(() => dragging.value ?? playhead.value)
 </script>
 
 <template>

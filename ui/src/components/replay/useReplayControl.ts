@@ -10,6 +10,13 @@ import type { TransportRequest } from '@/types/generated/TransportRequest'
 /** Speeds offered, slowest first; either way round. Above 1× catches up with live. */
 export const SPEEDS = [0.25, 0.5, 0.75, 1, 1.5, 2] as const
 
+/**
+ * How far before the newest frame we know of "live" starts, µs. The node replays only closed
+ * one-second files, and the span we run on between reports can be up to a file ahead of the last
+ * one closed: starting any nearer, the node has nothing that recent.
+ */
+const LIVE_MARGIN_US = 1_500_000
+
 export type Angle = { source: Source; buffer: ReplayBuffer }
 
 /** Replay's commands on a channel. Each decides what to do when its turn comes, from the state earlier ones left. */
@@ -85,10 +92,24 @@ export function useReplayControl(opts: {
     return c ? playout.transport(c.node_id, c.id, action, args) : Promise.resolve()
   }
 
-  /** Show a moment of the current angle, paused. */
+  /** Go to a moment of the current angle: playing on at the same speed if a replay was playing, else paused there. */
   function pick(us: number) {
     const a = angle.value
-    if (a) run('Cueing', () => load(a.source, us, false))
+    if (!a) return
+    run('Seeking', () => {
+      const s = showing.value
+      return playing.value && s ? load(a.source, us, true, s.rate) : load(a.source, us, false)
+    })
+  }
+
+  /** Play the current angle from the newest frame it can replay, at 1×: as near live as the buffer reaches. */
+  function goLive() {
+    const a = angle.value
+    if (!a) return
+    run('Going live', async () => {
+      const end = replay.span(a.buffer)?.end
+      if (end !== undefined) await playSpan(a.source, end - LIVE_MARGIN_US, null, true, 1)
+    })
   }
 
   /** The classic: the last few seconds again, at the chosen speed. */
@@ -268,6 +289,7 @@ export function useReplayControl(opts: {
     outUs,
     reverse,
     pick,
+    goLive,
     replayLast,
     playMarked,
     selectAngle,
