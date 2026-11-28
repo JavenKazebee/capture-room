@@ -881,6 +881,8 @@ fn build_video_encoder(profile: &RecordingProfile, encoder: VideoEncoder) -> Res
             }
         }
         VideoEncoder::VtProRes | VideoEncoder::Uncompressed => {}
+        // No recording codec lists it.
+        VideoEncoder::Jpeg => return Err(anyhow!("jpegenc can't record")),
     }
     if let Some(kbps) = bitrate {
         match (encoder, rc) {

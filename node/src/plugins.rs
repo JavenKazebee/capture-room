@@ -124,12 +124,16 @@ pub fn source_types(can_display: bool) -> Vec<SourceTypeSupport> {
         channel.protocols.push("ndi".into());
     }
     let srt = crate::pipeline::output::SRT_ELEMENTS.iter().all(|e| has(e))
-        && crate::pipeline::output::LIVE_H264.iter().any(|e| has(e));
+        && crate::pipeline::output::LIVE_H264
+            .iter()
+            .any(|e| has(e.element()));
     if srt {
         channel.protocols.push("srt".into());
     }
     let rtsp = crate::pipeline::rtsp::RTSP_ELEMENTS.iter().all(|e| has(e))
-        && crate::pipeline::output::LIVE_H264.iter().any(|e| has(e));
+        && crate::pipeline::output::LIVE_H264
+            .iter()
+            .any(|e| has(e.element()));
     if rtsp {
         channel.protocols.push("rtsp".into());
     }

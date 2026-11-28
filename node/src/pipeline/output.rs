@@ -21,6 +21,7 @@ use gstreamer_video::{self as gst_video, prelude::*};
 use tracing::{info, warn};
 
 use super::monitor::MonitorPipeline;
+use super::profile::{available, VideoEncoder};
 use super::rtsp::{self, RtspOutput};
 use super::whep::WhepOutput;
 use super::{make_el, set_property, start_or_reason, ConsumerPipeline};
@@ -484,14 +485,14 @@ pub const SRT_MAX_AUDIO_CHANNELS: u32 = 8;
 pub const SRT_ELEMENTS: &[&str] = &["srtsink", "mpegtsmux", "h264parse", "avenc_aac"];
 
 /// H.264 encoders for a live stream, best first.
-pub const LIVE_H264: &[&str] = &[
-    "vtenc_h264",
-    "nvh264enc",
-    "vah264enc",
-    "amfh264enc",
-    "qsvh264enc",
-    "mfh264enc",
-    "x264enc",
+pub const LIVE_H264: &[VideoEncoder] = &[
+    VideoEncoder::VtH264,
+    VideoEncoder::NvH264,
+    VideoEncoder::VaH264,
+    VideoEncoder::AmfH264,
+    VideoEncoder::QsvH264,
+    VideoEncoder::MfH264,
+    VideoEncoder::X264,
 ];
 
 /// The first live H.264 encoder this node has, and its properties for
@@ -501,42 +502,42 @@ pub(crate) fn live_h264(
     bitrate_kbps: u32,
     program: Program,
 ) -> Result<(&'static str, Vec<(&'static str, String)>)> {
-    let factory = LIVE_H264
-        .iter()
-        .copied()
-        .find(|f| crate::plugins::has(f))
-        .ok_or_else(|| anyhow!("no H.264 encoder (needs {})", LIVE_H264.join(" or ")))?;
+    let encoder = available(LIVE_H264).next().ok_or_else(|| {
+        let names: Vec<_> = LIVE_H264.iter().map(|e| e.element()).collect();
+        anyhow!("no H.264 encoder (needs {})", names.join(" or "))
+    })?;
+    let factory = encoder.element();
     let mut props = vec![("bitrate", bitrate_kbps.to_string())];
     let keyint = program.format.fps().round().max(1.0);
-    match factory {
-        "vtenc_h264" => props.extend([
+    match encoder {
+        VideoEncoder::VtH264 => props.extend([
             ("realtime", "true".to_string()),
             ("allow-frame-reordering", "false".to_string()),
             ("max-keyframe-interval-duration", "1000000000".to_string()),
         ]),
-        "vah264enc" => props.extend([
+        VideoEncoder::VaH264 => props.extend([
             ("rate-control", "cbr".to_string()),
             ("b-frames", "0".to_string()),
             ("key-int-max", keyint.to_string()),
         ]),
         // B-frames are off by default in NVENC, AMF and Quick Sync.
-        "nvh264enc" => props.extend([
+        VideoEncoder::NvH264 => props.extend([
             ("rc-mode", "cbr".to_string()),
             ("zerolatency", "true".to_string()),
             ("gop-size", keyint.to_string()),
         ]),
-        "amfh264enc" => props.extend([
+        VideoEncoder::AmfH264 => props.extend([
             ("usage", "low-latency".to_string()),
             ("rate-control", "cbr".to_string()),
             ("gop-size", keyint.to_string()),
         ]),
-        "qsvh264enc" => props.extend([
+        VideoEncoder::QsvH264 => props.extend([
             ("rate-control", "cbr".to_string()),
             ("low-latency", "true".to_string()),
             ("gop-size", keyint.to_string()),
         ]),
         // mfh264enc has only the properties the GPU's encoder supports.
-        "mfh264enc" => {
+        VideoEncoder::MfH264 => {
             let probe = gst::ElementFactory::make(factory).build()?;
             props.extend(
                 [
@@ -548,13 +549,13 @@ pub(crate) fn live_h264(
                 .filter(|(name, _)| probe.find_property(name).is_some()),
             );
         }
-        _ => {
-            props.extend([
-                ("tune", "zerolatency".to_string()),
-                ("speed-preset", "veryfast".to_string()),
-                ("key-int-max", keyint.to_string()),
-            ]);
-        }
+        VideoEncoder::X264 => props.extend([
+            ("tune", "zerolatency".to_string()),
+            ("speed-preset", "veryfast".to_string()),
+            ("key-int-max", keyint.to_string()),
+        ]),
+        // Not in LIVE_H264.
+        other => return Err(anyhow!("{} can't encode a live stream", other.element())),
     }
     Ok((factory, props))
 }
