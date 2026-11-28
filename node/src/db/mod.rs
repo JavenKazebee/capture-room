@@ -4,7 +4,7 @@
 
 use anyhow::{Context, Result};
 use sqlx::{
-    sqlite::{SqliteConnectOptions, SqliteJournalMode},
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqliteSynchronous},
     types::Json,
     AssertSqlSafe, FromRow, Sqlite, SqlitePool, Transaction,
 };
@@ -34,6 +34,9 @@ fn connect_options(db_path: &Path) -> SqliteConnectOptions {
         // The service, the CLI and the app opened from the desktop all open
         // this file: readers don't block the writer, and a busy one waits.
         .journal_mode(SqliteJournalMode::Wal)
+        // Under WAL this still never corrupts the file; a power cut can only
+        // lose the last commits, and saves an fsync per commit.
+        .synchronous(SqliteSynchronous::Normal)
         .busy_timeout(Duration::from_secs(5))
 }
 

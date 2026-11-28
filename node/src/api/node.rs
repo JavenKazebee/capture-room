@@ -282,10 +282,12 @@ async fn put_source_thumbnail(
     AxumPath(id): AxumPath<String>,
     Json(req): Json<ThumbnailVisibilityRequest>,
 ) -> ApiResult<Json<()>> {
-    let mut mgr = state.source_manager.write().await;
-    mgr.set_thumbnail_hidden(&id, req.hidden);
-    db::hidden_thumbnails_set(&state.db, mgr.hidden_thumbnails()).await?;
-    drop(mgr);
+    let hidden = {
+        let mut mgr = state.source_manager.write().await;
+        mgr.set_thumbnail_hidden(&id, req.hidden);
+        mgr.hidden_thumbnails().clone()
+    };
+    db::hidden_thumbnails_set(&state.db, &hidden).await?;
     state.emit(&WsEvent::SourcesChanged);
     Ok(Json(()))
 }

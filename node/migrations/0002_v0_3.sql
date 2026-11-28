@@ -90,3 +90,6 @@ CREATE INDEX recording_markers_session ON recording_markers (session_id, at_us);
 -- length before it plays.
 ALTER TABLE presets ADD COLUMN slate TEXT;
 ALTER TABLE playlist_items ADD COLUMN slate TEXT;
+
+-- Deleting media checks every playlist that uses it.
+CREATE INDEX playlist_items_media_id ON playlist_items (media_id);
