@@ -34,7 +34,7 @@ const nodes = useNodesStore()
 const replay = useReplayStore()
 const capacity = useCapacityStore()
 
-const DEFAULT_MINUTES = 30
+const DEFAULT_MINUTES = 10
 
 // Sizes aren't pushed (they change every segment): fetch them as the dialog opens.
 onMounted(() => replay.loadAll())
