@@ -1392,7 +1392,7 @@ async fn get_thumbnail(
 }
 
 async fn ws_handler(State(state): State<Arc<AppState>>, upgrade: WebSocketUpgrade) -> Response {
-    let rx = state.node_tx.subscribe();
+    let rx = state.subscribe(false);
     let token_changed = state.access_token.subscribe();
     upgrade.on_upgrade(move |socket| ws::handle(socket, rx, token_changed))
 }

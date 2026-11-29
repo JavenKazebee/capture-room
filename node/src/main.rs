@@ -324,6 +324,7 @@ async fn run(
         db: pool,
         node_tx,
         ws_tx,
+        resend_state: Default::default(),
         benchmark: std::sync::Mutex::new(None),
         clock: node_clock,
         port: args.port,

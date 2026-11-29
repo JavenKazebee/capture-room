@@ -113,7 +113,7 @@ export function logEvent(event: NodeEvent) {
       break
     }
     case 'feed.status': {
-      // Only transitions: the status event repeats every tick.
+      // Only transitions: the status event also carries timecode, and comes again on connect.
       const prev = useSourcesStore().sources.find((s) => s.key === sourceKey(node_id, event.source_id))
       if (!prev) break
       if (prev.error !== event.error) {

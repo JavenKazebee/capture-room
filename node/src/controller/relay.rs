@@ -5,6 +5,8 @@
 
 use std::time::Duration;
 
+use axum::body::Bytes;
+use axum::extract::ws::Utf8Bytes;
 use futures_util::StreamExt;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_util::sync::CancellationToken;
@@ -50,7 +52,10 @@ async fn run(ctx: Ctx, node_id: String) {
                             // reconnects to an updated node before the health
                             // check sees its version.
                             if ctx.registry.read().await.other_version(&node_id).is_none() {
-                                let _ = ctx.state.ws_tx.send(text.to_string());
+                                // Handed on as the same buffer, not copied.
+                                if let Ok(text) = Utf8Bytes::try_from(Bytes::from(text)) {
+                                    let _ = ctx.state.ws_tx.send(text);
+                                }
                             }
                         }
                         Ok(Message::Close(_)) => break,

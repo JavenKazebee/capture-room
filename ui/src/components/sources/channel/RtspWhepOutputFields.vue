@@ -57,7 +57,7 @@ const viewUrl = computed(() =>
     <template v-else>
       <p class="text-xs text-muted-foreground">
         In a WHEP player, or Watch on the channel in Playback. Each viewer gets their own encode, sized to their
-        connection; audio is mixed to stereo.
+        connection, so it takes up to 4 at once; audio is mixed to stereo.
       </p>
       <p class="flex items-start gap-1.5 text-xs text-muted-foreground">
         <TriangleAlert class="size-3.5 shrink-0 mt-px text-warning" />

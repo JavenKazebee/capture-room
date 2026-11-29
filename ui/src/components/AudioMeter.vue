@@ -30,8 +30,18 @@ const PEAK_FALL_DB_PER_SEC = 20
 const CLIP_DB = -0.5
 
 // A channel whose peak stays at the bottom of the scale this long greys out —
-// a dead mic or a missing embed.
+// a dead mic or a missing embed. Levels come only when they move, so silence
+// is one message: a timer, not the next message, greys it.
 const SILENT_MS = 3000
+let silenceTimer: ReturnType<typeof setTimeout> | undefined
+
+function checkSilence() {
+  const now = performance.now()
+  bars.forEach((bar, i) => {
+    const isSilent = now - bar.loudAt >= SILENT_MS
+    if (silent.value[i] !== isSilent) silent.value[i] = isSilent
+  })
+}
 
 function dbToPercent(db: number): number {
   return Math.max(0, Math.min(100, ((db - DB_MIN) / (DB_MAX - DB_MIN)) * 100))
@@ -71,6 +81,10 @@ function reveal(el: HTMLElement | undefined, db: number, band = false) {
   el.style.clipPath = band ? `inset(${top}% 0 calc(${100 - top}% - 1px) 0)` : `inset(${top}% 0 0 0)`
 }
 
+// The animation loop's handle and last frame time; see `start`.
+let frame = 0
+let lastAt = 0
+
 watch(
   () => props.channels,
   (channels) => {
@@ -89,15 +103,16 @@ watch(
       }
       if (peak > DB_MIN) bar.loudAt = now
       if (peak >= CLIP_DB && !clipped.value[i]) clipped.value[i] = true
-      const isSilent = now - bar.loudAt >= SILENT_MS
-      if (silent.value[i] !== isSilent) silent.value[i] = isSilent
     })
+    checkSilence()
+    clearTimeout(silenceTimer)
+    if (silent.value.some((s) => !s)) silenceTimer = setTimeout(checkSilence, SILENT_MS + 50)
     start()
   },
+  // Levels come only when they move, so a meter can mount on ones that came
+  // before it, and see no more for a while.
+  { immediate: true },
 )
-
-let frame = 0
-let lastAt = 0
 
 function start() {
   if (frame) return
@@ -127,7 +142,10 @@ function resetClips() {
 }
 
 onMounted(start)
-onBeforeUnmount(() => cancelAnimationFrame(frame))
+onBeforeUnmount(() => {
+  cancelAnimationFrame(frame)
+  clearTimeout(silenceTimer)
+})
 </script>
 
 <template>
