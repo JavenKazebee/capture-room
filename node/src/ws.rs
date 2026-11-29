@@ -307,7 +307,7 @@ pub fn spawn_emitter(state: Arc<AppState>) {
                             error: mgr.monitor_error(source.id()),
                             link: mgr.link(source.as_ref()),
                             ltc: source.ltc(),
-                            capabilities: crate::api::node::capabilities(&mgr, source.as_ref()),
+                            capabilities: crate::api::sources::capabilities(&mgr, source.as_ref()),
                         };
                         Some((source.id().to_string(), encode(&state.node_id, &event)?))
                     })
