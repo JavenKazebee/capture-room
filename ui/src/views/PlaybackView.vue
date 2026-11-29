@@ -13,7 +13,8 @@ import type { PlaylistItemDto } from '@/types/generated/PlaylistItemDto'
 import type { TransportAction } from '@/types/generated/TransportAction'
 import { Button } from '@/components/ui/button'
 import PageHeader from '@/components/common/PageHeader.vue'
-import StatusDot from '@/components/common/StatusDot.vue'
+import ChannelList from '@/components/playback/ChannelList.vue'
+import ChannelPane from '@/components/playback/ChannelPane.vue'
 import ProgramMonitor from '@/components/playback/ProgramMonitor.vue'
 import TransportBar from '@/components/playback/TransportBar.vue'
 import MediaLibrary from '@/components/playback/MediaLibrary.vue'
@@ -21,7 +22,6 @@ import PlaylistPanel from '@/components/playback/PlaylistPanel.vue'
 import ChannelSheet from '@/components/playback/ChannelSheet.vue'
 import ItemSetup, { type ItemSetupValues } from '@/components/playback/ItemSetup.vue'
 import { useChannelChoice } from '@/composables/useChannelChoice'
-import { TRANSPORT } from '@/components/playback/transport'
 
 const sources = useSourcesStore()
 const nodes = useNodesStore()
@@ -36,7 +36,7 @@ const SHORTCUTS: [string[], string][] = [
   [['Esc'], 'Stop (back to black)'],
 ]
 
-const { channelKey, channel } = useChannelChoice('cr.playback.channel')
+const { channelKey, channel, choice: channelChoice } = useChannelChoice('cr.playback.channel')
 const status = computed(() => (channel.value ? playout.status.get(channel.value.key) : undefined))
 const nodeId = computed(() => channel.value?.node_id ?? nodes.self?.node_id ?? '')
 const playlist = computed(() => (channel.value ? playout.playlists.get(channel.value.key) : undefined))
@@ -183,16 +183,7 @@ onMounted(() => sources.ensureLoaded())
 
 <template>
   <div class="h-full flex flex-col min-h-0">
-    <PageHeader title="Playback" :count="playout.channels.length" :shortcuts="SHORTCUTS">
-      <template #actions>
-        <Button v-if="channel" size="sm" variant="outline" class="h-7 gap-1.5 text-xs" @click="editChannel(channel.key)">
-          <Settings2 class="size-3.5" /> Channel settings
-        </Button>
-        <Button size="sm" variant="outline" class="h-7 gap-1.5 text-xs" @click="sheet = 'new'">
-          <Plus class="size-3.5" /> New channel
-        </Button>
-      </template>
-    </PageHeader>
+    <PageHeader title="Playback" :count="playout.channels.length" :shortcuts="SHORTCUTS" />
 
     <div v-if="!playout.channels.length" class="flex-1 grid place-items-center p-8">
       <div class="max-w-sm text-center text-sm text-muted-foreground flex flex-col items-center gap-3">
@@ -207,71 +198,48 @@ onMounted(() => sources.ensureLoaded())
     </div>
 
     <div v-else class="flex-1 min-h-0 flex">
-      <nav class="w-52 shrink-0 border-r border-border overflow-y-auto" aria-label="Channels">
-        <button
-          v-for="c in playout.channels"
-          :key="c.key"
-          class="w-full text-left px-3 py-2 border-b border-border/60 flex flex-col gap-0.5"
-          :class="c.key === channel?.key ? 'bg-accent' : 'hover:bg-accent/40'"
-          :aria-current="c.key === channel?.key || undefined"
-          @click="channelKey = c.key"
+      <ChannelList v-model:selected="channelChoice" @add="sheet = 'new'" />
+
+      <ChannelPane v-if="channel" :channel="channel" @settings="editChannel(channel.key)">
+        <ProgramMonitor :source="channel" :status="status" />
+        <div
+          v-if="status?.error"
+          class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
         >
-          <span class="flex items-center gap-1.5 text-sm font-medium min-w-0">
-            <StatusDot :status="c.error ? 'error' : TRANSPORT[playout.status.get(c.key)?.state ?? 'idle'].dot" />
-            <span class="truncate">{{ c.display_name }}</span>
-          </span>
-          <span class="text-[11px] text-muted-foreground truncate">
-            {{ TRANSPORT[playout.status.get(c.key)?.state ?? 'idle'].label }}
-            <template v-if="playout.status.get(c.key)?.clip"> · {{ playout.status.get(c.key)!.clip!.name }}</template>
-          </span>
-          <span v-if="nodes.nodes.length > 1" class="text-[10px] uppercase tracking-wide text-muted-foreground">
-            {{ nodes.nameOf(c.node_id) }}
-          </span>
-        </button>
-      </nav>
-
-      <main v-if="channel" class="flex-1 min-w-0 overflow-y-auto p-4">
-        <div class="max-w-4xl mx-auto flex flex-col gap-4">
-          <ProgramMonitor :source="channel" :status="status" />
-          <div
-            v-if="status?.error"
-            class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-          >
-            {{ status.error }}
-          </div>
-
-          <TransportBar
-            :status="status"
-            :busy="busy"
-            :next-name="nextItem?.name ?? null"
-            :can-next="!!status?.next_id"
-            @play="transport('play')"
-            @pause="transport('pause')"
-            @stop="transport('stop')"
-            @next="transport('next')"
-            @seek="(ms) => transport('seek', ms)"
-          />
-
-          <PlaylistPanel
-            ref="playlistPanel"
-            v-model:selected="selectedId"
-            :channel="channel"
-            :status="status"
-            @play="play"
-          />
-
-          <ItemSetup
-            v-if="selected"
-            ref="itemSetup"
-            :item="selected"
-            :status="status"
-            :busy="busy"
-            @apply="applySetup"
-            @cue="cue()"
-            @play="play()"
-          />
+          {{ status.error }}
         </div>
-      </main>
+
+        <TransportBar
+          :status="status"
+          :busy="busy"
+          :next-name="nextItem?.name ?? null"
+          :can-next="!!status?.next_id"
+          @play="transport('play')"
+          @pause="transport('pause')"
+          @stop="transport('stop')"
+          @next="transport('next')"
+          @seek="(ms) => transport('seek', ms)"
+        />
+
+        <PlaylistPanel
+          ref="playlistPanel"
+          v-model:selected="selectedId"
+          :channel="channel"
+          :status="status"
+          @play="play"
+        />
+
+        <ItemSetup
+          v-if="selected"
+          ref="itemSetup"
+          :item="selected"
+          :status="status"
+          :busy="busy"
+          @apply="applySetup"
+          @cue="cue()"
+          @play="play()"
+        />
+      </ChannelPane>
 
       <aside class="w-80 shrink-0 border-l border-border min-h-0">
         <MediaLibrary

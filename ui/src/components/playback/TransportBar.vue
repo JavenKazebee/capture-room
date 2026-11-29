@@ -4,6 +4,7 @@ import { Pause, Play, SkipForward, Square } from '@lucide/vue'
 import { formatClock } from '@/lib/format'
 import type { ChannelStatusDto } from '@/types/generated/ChannelStatusDto'
 import { Button } from '@/components/ui/button'
+import Readout from './Readout.vue'
 
 /** Transport buttons, clip times and a scrubber over the whole file. Dragging previews; release seeks. */
 const props = defineProps<{ status?: ChannelStatusDto; busy: boolean; nextName: string | null; canNext: boolean }>()
@@ -83,17 +84,13 @@ function up() {
 
       <div class="flex-1" />
 
-      <div class="flex items-baseline gap-4 num">
-        <span class="flex flex-col items-end leading-tight">
-          <span class="text-[10px] uppercase tracking-wide text-muted-foreground font-sans">Elapsed</span>
-          <span class="text-lg">{{ clip ? formatClock(elapsed) : '–:––.–' }}</span>
-        </span>
-        <span class="flex flex-col items-end leading-tight">
-          <span class="text-[10px] uppercase tracking-wide text-muted-foreground font-sans">Remaining</span>
-          <span class="text-lg" :class="clip && playing && remaining < 10_000 && 'text-warning'">
+      <div class="flex items-baseline gap-4">
+        <Readout label="Elapsed">{{ clip ? formatClock(elapsed) : '–:––.–' }}</Readout>
+        <Readout label="Remaining">
+          <span :class="clip && playing && remaining < 10_000 && 'text-warning'">
             {{ clip ? `−${formatClock(remaining)}` : '–:––.–' }}
           </span>
-        </span>
+        </Readout>
       </div>
     </div>
 
