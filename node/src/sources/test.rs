@@ -6,7 +6,7 @@ use super::{add_chain, InputSource};
 use crate::api::types::{
     AudioTestSignal, SourceCapabilitiesDto, SourceType, TestSourceConfig, VideoTestPattern,
 };
-use crate::pipeline::{capsfilter, make_el, set_property};
+use crate::pipeline::{capsfilter, make_el, make_video_el, set_property};
 
 pub struct TestSource {
     id: String,
@@ -41,7 +41,7 @@ fn build_bin(id: &str, cfg: &TestSourceConfig) -> Result<gst::Bin> {
             )
             .build(),
     )?;
-    let vconv = make_el("videoconvert", &format!("vconv-{id}"))?;
+    let vconv = make_video_el("videoconvert", &format!("vconv-{id}"))?;
     add_chain(&bin, &[&vsrc, &vcaps, &vconv], "video")?;
 
     let asrc = make_el("audiotestsrc", &format!("asrc-{id}"))?;

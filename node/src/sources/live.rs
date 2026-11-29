@@ -22,7 +22,9 @@ use super::add_chain;
 use super::ltc::LtcTracker;
 use crate::api::types::{LinkState, VideoFormat};
 use crate::pipeline::timecode::{drop_frame_flags, running_time};
-use crate::pipeline::{capsfilter, make_el, numbered_channels, set_mix_matrix, set_property};
+use crate::pipeline::{
+    capsfilter, make_el, make_video_el, numbered_channels, set_mix_matrix, set_property,
+};
 
 /// Rate every live source's audio is resampled to.
 pub const AUDIO_RATE: i32 = 48_000;
@@ -403,7 +405,7 @@ impl Inputs {
             Kind::Video(format, timecode) => {
                 let caps = capsfilter(&name("vcaps"), format.lock().unwrap().pre.clone())?;
                 format.lock().unwrap().inputs.push(caps.downgrade());
-                let scale = make_el("videoscale", &name("vscale"))?;
+                let scale = make_video_el("videoscale", &name("vscale"))?;
                 scale.set_property("add-borders", true);
                 let deint = make_el("deinterlace", &name("deint"))?;
                 // Before deinterlacing, which may make new frames.
@@ -411,7 +413,12 @@ impl Inputs {
                     &deint.static_pad("sink").context("deinterlace sink pad")?,
                     timecode.clone(),
                 );
-                vec![deint, make_el("videoconvert", &name("vconv"))?, scale, caps]
+                vec![
+                    deint,
+                    make_video_el("videoconvert", &name("vconv"))?,
+                    scale,
+                    caps,
+                ]
             }
             Kind::Audio(caps, matrix) => {
                 let conv = make_el("audioconvert", &name("aconv"))?;

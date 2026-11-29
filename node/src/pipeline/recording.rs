@@ -30,7 +30,7 @@ use super::profile::{
 use super::slate;
 use super::timecode::{running_time, stamp_time_of_day, timecode_after};
 use super::{
-    audio_hold_queue, capsfilter, describe_error, first_that_builds, make_el,
+    audio_hold_queue, capsfilter, describe_error, first_that_builds, make_el, make_video_el,
     mark_prores_keyframes, numbered_channels, pcm_tail, remove_quietly, set_mix_matrix,
     set_property, start_or_reason, ConsumerPipeline,
 };
@@ -482,7 +482,7 @@ impl VideoChain {
             )?);
         }
         if let Some((width, height)) = profile.resolution {
-            before.push(make_el("videoscale", "vscale")?);
+            before.push(make_video_el("videoscale", "vscale")?);
             // Pin PAR so videoscale resizes instead of changing PAR.
             before.push(capsfilter(
                 "vscale-caps",

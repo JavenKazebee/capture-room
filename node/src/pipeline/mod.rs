@@ -227,6 +227,15 @@ pub(crate) fn make_el(factory: &str, name: &str) -> Result<gst::Element> {
         .with_context(|| format!("create {factory} (is its GStreamer plugin installed?)"))
 }
 
+/// A `videoconvert` or `videoscale` for full-size frames. Both default to one
+/// thread, which can't keep up with several 4K feeds; 0 means one per core.
+/// Nothing is spent when caps match, since the element is then passthrough.
+pub(crate) fn make_video_el(factory: &str, name: &str) -> Result<gst::Element> {
+    let el = make_el(factory, name)?;
+    el.set_property("n-threads", 0u32);
+    Ok(el)
+}
+
 /// Set a property from its string form. `set_property_from_str` panics on an
 /// unknown property or value, and plugin builds differ between versions and
 /// platforms (encoder options, enum nicks), so either is an error instead.
@@ -398,7 +407,7 @@ impl ConsumerPipeline {
         before: &[&gst::Element],
         then: &[&gst::Element],
     ) -> Result<gst::Element> {
-        let convert = [make_el("videoconvert", "vconv")?];
+        let convert = [make_video_el("videoconvert", "vconv")?];
         self.chain(self.video_src.upcast_ref(), before, &convert, then, "video")
     }
 

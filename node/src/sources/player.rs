@@ -6,7 +6,7 @@ use gstreamer::{self as gst, glib, prelude::*};
 use gstreamer_app as gst_app;
 use tracing::{debug, warn};
 
-use crate::pipeline::{make_el, set_property};
+use crate::pipeline::{make_el, make_video_el, set_property};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -82,7 +82,13 @@ pub fn add_branch(
     let mut chain = kind
         .elements()
         .iter()
-        .map(|factory| make_el(factory, &format!("{prefix}-{factory}-{tag}")))
+        .map(|&factory| {
+            let name = format!("{prefix}-{factory}-{tag}");
+            match factory {
+                "videoconvert" => make_video_el(factory, &name),
+                _ => make_el(factory, &name),
+            }
+        })
         .collect::<Result<Vec<_>>>()?;
     let sink = gst_app::AppSink::builder()
         .name(format!("{prefix}-sink-{tag}"))

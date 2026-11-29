@@ -106,7 +106,7 @@ impl RtspOutput {
         let (encoder, props) = output::live_h264(self.bitrate_kbps, self.program)?;
         let props: Vec<String> = props.iter().map(|(k, v)| format!("{k}={v}")).collect();
         Ok(format!(
-            "( appsrc name=video-src ! videoconvert ! {encoder} {props} \
+            "( appsrc name=video-src ! videoconvert n-threads=0 ! {encoder} {props} \
                ! h264parse config-interval=-1 ! rtph264pay name=pay0 pt=96 config-interval=-1 \
                appsrc name=audio-src ! audioconvert ! audioresample \
                ! avenc_aac bitrate={abr} ! rtpmp4gpay name=pay1 pt=97 )",

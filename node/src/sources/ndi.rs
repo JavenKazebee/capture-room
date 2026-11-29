@@ -16,7 +16,7 @@ use tracing::warn;
 
 use super::{add_ghost_pad, InputSource};
 use crate::api::types::{SourceCapabilitiesDto, SourceType};
-use crate::pipeline::make_el;
+use crate::pipeline::{make_el, make_video_el};
 
 pub struct NdiSource {
     id: String,
@@ -43,7 +43,7 @@ fn build_bin(id: &str, ndi_name: &str, url_address: &str, receiver: &str) -> Res
 
     // Their static src pads anchor the ghost pads; the demux links its dynamic
     // pads to their sinks once the stream flows.
-    let vconv = make_el("videoconvert", &format!("ndi-vconv-{id}"))?;
+    let vconv = make_video_el("videoconvert", &format!("ndi-vconv-{id}"))?;
     let aconv = make_el("audioconvert", &format!("ndi-aconv-{id}"))?;
 
     bin.add_many([&src, &demux, &vconv, &aconv])
