@@ -3,7 +3,7 @@ import { computed, reactive } from 'vue'
 import { FetchError } from 'ofetch'
 import { nodeApi } from '@/composables/useApi'
 import { useNodesStore } from '@/stores/nodes'
-import { nodeLoadErrors } from '@/lib/loadState'
+import { nodeLoadErrors, perNodeMap } from '@/lib/loadState'
 import { onReconnect } from '@/lib/reconnect'
 import type { StorageVolumeDto } from '@/types/generated/StorageVolumeDto'
 import type { CreateFolderRequest } from '@/types/generated/CreateFolderRequest'
@@ -14,18 +14,16 @@ export const useStorageStore = defineStore('storage', () => {
   const nodes = useNodesStore()
   /** Storage volumes per node id, the last good reading; a failed load keeps it and sets `errors`. */
   const volumes = reactive(new Map<string, StorageVolumeDto[]>())
-  const { errors, track, prune } = nodeLoadErrors()
+  const failed = nodeLoadErrors()
+  const { errors, track } = failed
 
   async function loadForNode(nodeId: string) {
     const list = await track(nodeId, () => nodeApi(nodeId)<StorageVolumeDto[]>('/storage'))
     if (list) volumes.set(nodeId, list)
   }
 
-  async function load() {
-    for (const id of volumes.keys()) if (!nodes.reachable.some((n) => n.id === id)) volumes.delete(id)
-    prune(nodes.reachable.map((n) => n.id))
-    await Promise.all(nodes.reachable.map((n) => loadForNode(n.id)))
-  }
+  const loadAll = perNodeMap(loadForNode, { keep: [volumes], errors: failed })
+  const load = () => loadAll(nodes.reachable.map((n) => n.id))
 
   onReconnect(load)
 

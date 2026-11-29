@@ -14,6 +14,7 @@ import type { DecklinkStatusDto } from '@/types/generated/DecklinkStatusDto'
 import type { DeviceDto } from '@/types/generated/DeviceDto'
 import type { DisplayDto } from '@/types/generated/DisplayDto'
 import type { DirListingDto } from '@/types/generated/DirListingDto'
+import type { SourceCapabilitiesDto } from '@/types/generated/SourceCapabilitiesDto'
 import type { SourceDto } from '@/types/generated/SourceDto'
 import type { SourceType } from '@/types/generated/SourceType'
 import type { ThumbnailVisibilityRequest } from '@/types/generated/ThumbnailVisibilityRequest'
@@ -36,9 +37,21 @@ export const CONFIGURED_TYPES: readonly SourceType[] = ['test', 'file', 'stream'
 /** The parts of a source that `feed.status` sends when they change. */
 type FeedStatus = Pick<SourceDto, 'timecode' | 'error' | 'link' | 'ltc' | 'capabilities'>
 
+function sameCapabilities(a: SourceCapabilitiesDto | null, b: SourceCapabilitiesDto) {
+  return (
+    !!a &&
+    a.max_width === b.max_width &&
+    a.max_height === b.max_height &&
+    a.fps_num === b.fps_num &&
+    a.fps_den === b.fps_den &&
+    a.audio_channels === b.audio_channels
+  )
+}
+
 export const useSourcesStore = defineStore('sources', () => {
   const nodes = useNodesStore()
   const sources = ref<Source[]>([])
+  const byKey = computed(() => new Map(sources.value.map((s) => [s.key, s])))
 
   function tag(nodeId: string, list: SourceDto[]): Source[] {
     return list.map((s) => ({ ...s, node_id: nodeId, key: sourceKey(nodeId, s.id) }))
@@ -46,17 +59,17 @@ export const useSourcesStore = defineStore('sources', () => {
 
   /** Apply a `feed.status` event: the current timecode, monitor error, link and LTC state, and format. */
   function updateStatus(nodeId: string, sourceId: string, status: FeedStatus) {
-    const key = sourceKey(nodeId, sourceId)
-    const s = sources.value.find((s) => s.key === key)
+    const s = byKey.value.get(sourceKey(nodeId, sourceId))
     if (!s) return
     s.timecode = status.timecode
     s.error = status.error
     s.link = status.link
     s.ltc = status.ltc
-    if (status.capabilities) s.capabilities = status.capabilities
+    // A fresh object each event would re-run everything that reads the format.
+    if (status.capabilities && !sameCapabilities(s.capabilities, status.capabilities)) {
+      s.capabilities = status.capabilities
+    }
   }
-
-  const byKey = computed(() => new Map(sources.value.map((s) => [s.key, s])))
 
   /** A source's name, or its id if it isn't one this UI knows. */
   function nameOf(nodeId: string, id: string) {
@@ -156,6 +169,13 @@ export const useSourcesStore = defineStore('sources', () => {
     return updated
   }
 
+  /** Add (no `id`) or update a configured source and toast it. Returns what the node stored. */
+  async function save(nodeId: string, id: string | undefined, input: ConfiguredSourceRequest) {
+    const saved = id ? await updateSource(nodeId, id, input) : await createSource(nodeId, input)
+    toast.success(`${id ? 'Saved' : 'Added'} ${saved.name}`)
+    return saved
+  }
+
   /** Open the desktop's screen picker on the node's own display, for a portal screen source. */
   async function chooseScreen(nodeId: string, id: string) {
     await nodeApi(nodeId)(`/configured-sources/${id}/screen`, { method: 'POST' })
@@ -236,6 +256,7 @@ export const useSourcesStore = defineStore('sources', () => {
     getConfig,
     createSource,
     updateSource,
+    save,
     chooseScreen,
     deleteSource,
     setThumbnailHidden,

@@ -2,9 +2,9 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { Settings2, ShieldQuestion } from '@lucide/vue'
-import { notifyError } from '@/lib/notify'
 import { browserIsOn, useChecksStore } from '@/stores/checks'
 import { useNodesStore } from '@/stores/nodes'
+import { useSubmit } from '@/composables/useSubmit'
 import { Button } from '@/components/ui/button'
 
 /** A permission the node lacks, which keeps some of its devices off the list, and a way to ask for it. */
@@ -34,23 +34,19 @@ const what = computed(() =>
     : { access: 'screen recording', devices: 'screens' },
 )
 
-const asking = ref(false)
 const asked = ref(false)
 let disposed = false
 onScopeDispose(() => (disposed = true))
 
-async function ask() {
-  asking.value = true
-  try {
+const { saving: asking, run: ask } = useSubmit(
+  async () => {
     await store.ask(props.nodeId, props.permission, () => disposed)
     asked.value = true
     emit('answered')
-  } catch (e) {
-    notifyError(`Couldn't ask macOS for ${what.value.access}`, e, props.nodeId)
-  } finally {
-    asking.value = false
-  }
-}
+  },
+  () => `Couldn't ask macOS for ${what.value.access}`,
+  { notify: true, nodeId: () => props.nodeId },
+)
 </script>
 
 <template>

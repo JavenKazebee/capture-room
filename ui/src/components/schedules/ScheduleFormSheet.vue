@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { Circle, MonitorPlay, Trash2 } from '@lucide/vue'
 import { errorMessage, sourceKey } from '@/composables/useApi'
+import { useSubmit } from '@/composables/useSubmit'
 import { pad } from '@/lib/format'
 import { addToTime, monthlyFrom, secondsBetween, WEEKDAY_NAMES, weekOfMonthLabel } from '@/lib/schedules'
 import { useNodesStore } from '@/stores/nodes'
@@ -145,11 +146,11 @@ function toAction(r: Row): ScheduleAction {
   return { kind: 'playout', node_id, channel_id: id, item_id: r.item_id === CUED ? null : r.item_id, stop_at_end: r.stop_at_end }
 }
 
-const formError = ref<string | null>(null)
-const saving = ref(false)
-
-async function save() {
-  formError.value = null
+const {
+  saving,
+  error: formError,
+  run: save,
+} = useSubmit(async () => {
   const monthly = kind.value === 'monthly'
   const byWeekday = monthBy.value === 'weekday'
   const input: ScheduleInput = {
@@ -170,17 +171,10 @@ async function save() {
     duration_s: hasEnd.value ? secondsBetween(startTime.value, endTime.value) : null,
     actions: rows.value.map(toAction),
   }
-  saving.value = true
-  try {
-    if (props.schedule) await store.update(props.schedule.id, input)
-    else await store.create(input)
-    emit('close')
-  } catch (e) {
-    formError.value = errorMessage(e, 'Couldn’t save the schedule')
-  } finally {
-    saving.value = false
-  }
-}
+  if (props.schedule) await store.update(props.schedule.id, input)
+  else await store.create(input)
+  emit('close')
+}, 'Couldn’t save the schedule')
 
 const confirmDelete = ref(false)
 async function remove() {

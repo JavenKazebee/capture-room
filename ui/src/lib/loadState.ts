@@ -57,3 +57,19 @@ export function nodeLoadErrors() {
 
   return { errors, track, prune, message }
 }
+
+/**
+ * Load every node in `ids` at once with `loadOne`, after forgetting what `keep` (maps keyed by node
+ * id) and `errors` hold for any other node, so a removed or unreachable node's data and failure
+ * don't linger. `loadOne` stores what it gets.
+ */
+export function perNodeMap(
+  loadOne: (nodeId: string) => Promise<unknown>,
+  { keep = [], errors }: { keep?: Map<string, unknown>[]; errors?: { prune(ids: string[]): void } } = {},
+) {
+  return async (ids: string[]) => {
+    for (const map of keep) for (const id of map.keys()) if (!ids.includes(id)) map.delete(id)
+    errors?.prune(ids)
+    await Promise.all(ids.map((id) => loadOne(id)))
+  }
+}

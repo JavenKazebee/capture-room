@@ -2,9 +2,9 @@
 import { computed, ref, watch } from 'vue'
 import { Check, Gauge, Loader2, X } from '@lucide/vue'
 import { formatRate, plural } from '@/lib/format'
-import { notifyError } from '@/lib/notify'
 import { setupLabel, useCapacityStore } from '@/stores/capacity'
 import { formatLabel } from '@/lib/sourceFormat'
+import { useSubmit } from '@/composables/useSubmit'
 import type { BenchmarkStepDto } from '@/types/generated/BenchmarkStepDto'
 import type { NodeDto } from '@/types/generated/NodeDto'
 import type { ProfileCapacityDto } from '@/types/generated/ProfileCapacityDto'
@@ -82,19 +82,14 @@ function stepTitle(s: BenchmarkStepDto) {
   return `${plural(s.feeds, 'feed')}, ${s.quick ? 'quick check' : 'full step'}: ${s.passed ? 'kept up' : 'fell behind'}
 ${s.drop_pct.toFixed(2)}% dropped · CPU ${Math.round(s.cpu_pct)}%`
 }
-const cancelling = ref(false)
+const { saving: cancelling, run: cancelRun } = useSubmit(
+  (runId: string) => store.cancel(props.node.id, runId),
+  "Couldn't cancel the benchmark",
+  { notify: true, nodeId: () => props.node.id },
+)
 
-async function cancel() {
-  const run = running.value
-  if (!run || cancelling.value) return
-  cancelling.value = true
-  try {
-    await store.cancel(props.node.id, run.id)
-  } catch (e) {
-    notifyError("Couldn't cancel the benchmark", e, props.node.id)
-  } finally {
-    cancelling.value = false
-  }
+function cancel() {
+  if (running.value) void cancelRun(running.value.id)
 }
 
 const starting = ref(false)

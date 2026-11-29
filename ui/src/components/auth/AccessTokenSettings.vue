@@ -7,6 +7,7 @@ import { notifyError } from '@/lib/notify'
 import { plural } from '@/lib/format'
 import { useNodesStore } from '@/stores/nodes'
 import { useSettingsStore } from '@/stores/settings'
+import { useSubmit } from '@/composables/useSubmit'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import CopyButton from '@/components/common/CopyButton.vue'
@@ -29,15 +30,13 @@ onMounted(load)
 
 /** The token being set; `null` while the form is closed. */
 const draft = ref<string | null>(null)
-const saving = ref(false)
 
 function startEdit() {
   draft.value = generateToken()
 }
 
-async function save(token: string) {
-  saving.value = true
-  try {
+const { saving, run: save } = useSubmit(
+  async (token: string) => {
     const failed = await settings.setAccessToken(token)
     await checkAuth()
     await load()
@@ -50,12 +49,10 @@ async function save(token: string) {
     } else {
       toast.success(`Access token changed on ${scope.value}`)
     }
-  } catch (e) {
-    notifyError("Couldn't change the access token", e)
-  } finally {
-    saving.value = false
-  }
-}
+  },
+  "Couldn't change the access token",
+  { notify: true },
+)
 </script>
 
 <template>

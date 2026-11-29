@@ -5,7 +5,6 @@ import { toast } from 'vue-sonner'
 import { Check, Clock, Pencil, Radio, Trash2, TriangleAlert, Video, X } from '@lucide/vue'
 import { clockSummary } from '@/lib/clock'
 import { formatFingerprint, formatUptime } from '@/lib/format'
-import { notifyError } from '@/lib/notify'
 import { olderThan } from '@/lib/version'
 import { useNodesStore } from '@/stores/nodes'
 import { useSourcesStore } from '@/stores/sources'
@@ -13,6 +12,7 @@ import { useRecordingsStore } from '@/stores/recordings'
 import { useStorageStore } from '@/stores/storage'
 import { useRecordDeskStore } from '@/stores/recordDesk'
 import { useChecksStore } from '@/stores/checks'
+import { useSubmit } from '@/composables/useSubmit'
 import type { NodeDto } from '@/types/generated/NodeDto'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -97,26 +97,24 @@ function openInRecord() {
 
 /** Pairing a node that refuses this controller's token. */
 const pairCode = ref('')
-const pairing = ref(false)
-
-async function pair() {
-  const code = pairCode.value.trim()
-  if (!code || pairing.value) return
-  pairing.value = true
-  try {
+const pairSubmit = useSubmit(
+  async (code: string) => {
     await nodes.pair(props.node.id, code)
     pairCode.value = ''
     toast.success(`Paired ${props.node.name}`)
-  } catch (e) {
-    notifyError(`Couldn't pair ${props.node.name}`, e, props.node.id)
-  } finally {
-    pairing.value = false
-  }
+  },
+  () => `Couldn't pair ${props.node.name}`,
+  { notify: true, nodeId: () => props.node.id },
+)
+
+function pair() {
+  const code = pairCode.value.trim()
+  if (code) void pairSubmit.run(code)
 }
+const pairing = pairSubmit.saving
 
 const editing = ref(false)
 const draft = ref('')
-const saving = ref(false)
 const input = ref<ComponentPublicInstance | null>(null)
 
 async function startRename() {
@@ -128,21 +126,23 @@ async function startRename() {
   el?.select()
 }
 
-async function saveRename() {
+const rename = useSubmit(
+  async (name: string) => {
+    await nodes.rename(props.node.id, name)
+    editing.value = false
+  },
+  () => `Couldn't rename ${props.node.name}`,
+  { notify: true, nodeId: () => props.node.id },
+)
+const saving = rename.saving
+
+function saveRename() {
   const name = draft.value.trim()
   if (!name || name === props.node.name) {
     editing.value = false
     return
   }
-  saving.value = true
-  try {
-    await nodes.rename(props.node.id, name)
-    editing.value = false
-  } catch (e) {
-    notifyError(`Couldn't rename ${props.node.name}`, e, props.node.id)
-  } finally {
-    saving.value = false
-  }
+  void rename.run(name)
 }
 </script>
 

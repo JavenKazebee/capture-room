@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { reactive, ref } from 'vue'
 import { api, nodeApi } from '@/composables/useApi'
-import { loadState, nodeLoadErrors } from '@/lib/loadState'
+import { loadState, nodeLoadErrors, perNodeMap } from '@/lib/loadState'
 import { useNodesStore } from '@/stores/nodes'
 import type { AccessTokenDto } from '@/types/generated/AccessTokenDto'
 import type { AccessTokenRequest } from '@/types/generated/AccessTokenRequest'
@@ -21,17 +21,14 @@ export const useSettingsStore = defineStore('settings', () => {
   const monitors = reactive(new Map<string, MonitorSettingsDto>())
   const monitorErrors = nodeLoadErrors()
 
-  async function loadMonitors() {
-    const ids = nodes.reachable.map((n) => n.id)
-    for (const id of monitors.keys()) if (!ids.includes(id)) monitors.delete(id)
-    monitorErrors.prune(ids)
-    await Promise.all(
-      ids.map(async (id) => {
-        const s = await monitorErrors.track(id, () => nodeApi(id)<NodeSettingsDto>('/settings'))
-        if (s) monitors.set(id, s.monitor)
-      }),
-    )
-  }
+  const loadAllMonitors = perNodeMap(
+    async (id) => {
+      const s = await monitorErrors.track(id, () => nodeApi(id)<NodeSettingsDto>('/settings'))
+      if (s) monitors.set(id, s.monitor)
+    },
+    { keep: [monitors], errors: monitorErrors },
+  )
+  const loadMonitors = () => loadAllMonitors(nodes.reachable.map((n) => n.id))
 
   function monitorFor(nodeId: string) {
     return monitors.get(nodeId)

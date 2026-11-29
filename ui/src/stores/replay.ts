@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { reactive } from 'vue'
 import { nodeApi, sourceKey } from '@/composables/useApi'
+import { perNodeMap } from '@/lib/loadState'
 import { onReconnect } from '@/lib/reconnect'
 import { nodeNowUs, replaySpan } from '@/lib/replaySpan'
 import { useNodesStore } from '@/stores/nodes'
@@ -76,9 +77,11 @@ export const useReplayStore = defineStore('replay', () => {
     apply(nodeId, await nodeApi(nodeId)<ReplayBufferDto[]>('/replay'))
   }
 
+  const loadEach = perNodeMap((id) => load(id).catch(() => {}))
+
   async function loadAll() {
     if (!nodes.nodes.length) await nodes.load()
-    await Promise.all(nodes.reachable.map((n) => load(n.id).catch(() => {})))
+    await loadEach(nodes.reachable.map((n) => n.id))
   }
 
   onReconnect(() => Promise.all([...loaded].map((id) => load(id).catch(() => {}))))

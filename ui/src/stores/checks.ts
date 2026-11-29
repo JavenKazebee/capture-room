@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { reactive } from 'vue'
 import { api, nodeApi } from '@/composables/useApi'
 import { useNodesStore } from '@/stores/nodes'
+import { perNodeMap } from '@/lib/loadState'
 import { onReconnect } from '@/lib/reconnect'
 import type { CheckDto } from '@/types/generated/CheckDto'
 import type { NodeChecksDto } from '@/types/generated/NodeChecksDto'
@@ -49,15 +50,8 @@ export const useChecksStore = defineStore('checks', () => {
     else reachability.set(nodeId, ports)
   }
 
-  async function load() {
-    for (const id of byNode.keys()) {
-      if (!nodes.reachable.some((n) => n.id === id)) {
-        byNode.delete(id)
-        reachability.delete(id)
-      }
-    }
-    await Promise.all(nodes.reachable.map((n) => loadForNode(n.id)))
-  }
+  const loadAll = perNodeMap(loadForNode, { keep: [byNode, reachability] })
+  const load = () => loadAll(nodes.reachable.map((n) => n.id))
 
   onReconnect(load)
 

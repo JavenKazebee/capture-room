@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { nodeApi } from '@/composables/useApi'
 import { useNodesStore } from '@/stores/nodes'
-import { nodeLoadErrors } from '@/lib/loadState'
+import { nodeLoadErrors, perNodeMap } from '@/lib/loadState'
 import { blankLeg, UNNAMED_PRESET, usePresetsStore } from '@/stores/presets'
 import { useSourcesStore } from '@/stores/sources'
 import type { ClockTimeDto } from '@/types/generated/ClockTimeDto'
@@ -207,10 +207,11 @@ export const useRecordingsStore = defineStore('recordings', () => {
     return presets.presets.find((p) => p.id === s.preset_id)?.name ?? (s.preset_id === 'default' ? UNNAMED_PRESET : 'Unknown preset')
   }
 
+  const loadEach = perNodeMap(loadForNode, { errors: failed })
+
   async function load() {
     if (nodes.nodes.length === 0) await nodes.load()
-    failed.prune(nodes.reachable.map((n) => n.id))
-    await Promise.all(nodes.reachable.map((n) => loadForNode(n.id)))
+    await loadEach(nodes.reachable.map((n) => n.id))
   }
 
   /**
