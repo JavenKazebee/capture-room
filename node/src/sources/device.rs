@@ -9,7 +9,7 @@ use super::decklink::{is_decklink, Profiles};
 use super::live::{self, LinkTracker, LiveAudio, LiveInput};
 use super::ltc::LtcTracker;
 use super::portal::{self, Screencasts};
-use super::{add_ghost_pad, InputSource};
+use super::{add_ghost_pad, InputSource, Named};
 use crate::api::types::{
     AudioPlan, DeviceDto, DeviceKind, DeviceMode, DeviceSourceConfig, LinkState, LtcState,
     SourceCapabilitiesDto, SourceType, VideoFormat,
@@ -539,8 +539,7 @@ fn camera_bin(_: &str, _: &gst::Device, _: &gst::Element) -> Option<gst::Bin> {
 }
 
 pub struct DeviceSource {
-    id: String,
-    name: String,
+    named: Named,
     config: DeviceSourceConfig,
     devices: Arc<LocalDevices>,
     tracker: Arc<LinkTracker>,
@@ -557,8 +556,7 @@ impl DeviceSource {
         devices: Arc<LocalDevices>,
     ) -> Self {
         Self {
-            id,
-            name,
+            named: Named { id, name },
             config,
             devices,
             tracker: Arc::default(),
@@ -568,24 +566,20 @@ impl DeviceSource {
     }
 
     fn portal_bin(&self) -> Result<gst::Element> {
-        let stream = self.devices.screencasts.open(&self.id)?;
-        let element = stream.element(&self.id)?;
+        let stream = self.devices.screencasts.open(&self.named.id)?;
+        let element = stream.element(&self.named.id)?;
         *self.screencast.lock().unwrap() = Some(stream);
         Ok(element)
     }
 }
 
 impl InputSource for DeviceSource {
-    fn id(&self) -> &str {
-        &self.id
+    fn named(&self) -> &Named {
+        &self.named
     }
 
-    fn display_name(&self) -> &str {
-        &self.name
-    }
-
-    fn set_name(&mut self, name: &str) {
-        self.name = name.to_string();
+    fn named_mut(&mut self) -> &mut Named {
+        &mut self.named
     }
 
     fn source_type(&self) -> SourceType {
@@ -603,7 +597,7 @@ impl InputSource for DeviceSource {
     fn fingerprint(&self) -> String {
         let config = serde_json::to_string(&self.config).unwrap_or_default();
         if self.config.video_device == portal::KEY {
-            let generation = self.devices.screencasts.generation(&self.id);
+            let generation = self.devices.screencasts.generation(&self.named.id);
             return format!("{config}#{generation}");
         }
         config
@@ -613,7 +607,7 @@ impl InputSource for DeviceSource {
         let cfg = &self.config;
         if cfg.video_device == portal::KEY {
             let bin = live::build_bin(LiveInput {
-                id: &self.id,
+                id: &self.named.id,
                 source: self.portal_bin()?,
                 audio: self.devices.audio(&cfg.audio)?,
                 format: cfg.format.as_ref(),
@@ -632,9 +626,9 @@ impl InputSource for DeviceSource {
         })?;
         super::privacy::check(kind(&device), &device.display_name())?;
         let element = open(&device)?;
-        let source = capture_bin(&self.id, &device, element, cfg.format.as_ref())?;
+        let source = capture_bin(&self.named.id, &device, element, cfg.format.as_ref())?;
         let bin = live::build_bin(LiveInput {
-            id: &self.id,
+            id: &self.named.id,
             source,
             audio: self.devices.audio(&cfg.audio)?,
             format: cfg.format.as_ref(),

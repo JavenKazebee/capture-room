@@ -15,7 +15,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use gstreamer::{self as gst, prelude::*};
 
-use super::{live, InputSource};
+use super::{live, InputSource, Named};
 use crate::api::types::{
     ChannelConfig, OutputConfig, SourceCapabilitiesDto, SourceType, VideoFormat,
 };
@@ -42,8 +42,7 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(10);
 const STEP_TIMEOUT: Duration = Duration::from_millis(300);
 
 pub struct ChannelSource {
-    id: String,
-    name: String,
+    named: Named,
     config: ChannelConfig,
     playout: Arc<Playout>,
 }
@@ -52,8 +51,7 @@ impl ChannelSource {
     pub fn new(id: String, name: String, config: ChannelConfig) -> Self {
         let playout = Arc::new(Playout::new(&id));
         Self {
-            id,
-            name,
+            named: Named { id, name },
             config,
             playout,
         }
@@ -61,16 +59,12 @@ impl ChannelSource {
 }
 
 impl InputSource for ChannelSource {
-    fn id(&self) -> &str {
-        &self.id
+    fn named(&self) -> &Named {
+        &self.named
     }
 
-    fn display_name(&self) -> &str {
-        &self.name
-    }
-
-    fn set_name(&mut self, name: &str) {
-        self.name = name.to_string();
+    fn named_mut(&mut self) -> &mut Named {
+        &mut self.named
     }
 
     fn source_type(&self) -> SourceType {
@@ -95,7 +89,7 @@ impl InputSource for ChannelSource {
     }
 
     fn build_bin(&self) -> Result<gst::Element> {
-        let id = &self.id;
+        let id = &self.named.id;
         let bin = gst::Bin::with_name(&format!("channel-bin-{id}"));
         let (video, _) = live::video_output(&bin, id, program_caps(&self.config.format))?;
         let compositor = video.aggregator().context("compositor")?;

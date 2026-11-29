@@ -7,7 +7,7 @@ use tracing::warn;
 use super::device::{self, LocalDevices};
 use super::live::{self, LinkTracker, LiveInput};
 use super::ltc::LtcTracker;
-use super::InputSource;
+use super::{InputSource, Named};
 use crate::api::types::{
     LinkState, LtcState, RtspTransport, SourceCapabilitiesDto, SourceType, StreamSourceConfig,
 };
@@ -26,8 +26,7 @@ pub const PROTOCOLS: &[(&str, &str)] = &[
 
 /// A network stream, decoded by `uridecodebin3` and kept alive by `fallbacksrc`.
 pub struct StreamSource {
-    id: String,
-    name: String,
+    named: Named,
     config: StreamSourceConfig,
     devices: Arc<LocalDevices>,
     tracker: Arc<LinkTracker>,
@@ -42,8 +41,7 @@ impl StreamSource {
         devices: Arc<LocalDevices>,
     ) -> Self {
         Self {
-            id,
-            name,
+            named: Named { id, name },
             config,
             devices,
             tracker: Arc::default(),
@@ -53,16 +51,12 @@ impl StreamSource {
 }
 
 impl InputSource for StreamSource {
-    fn id(&self) -> &str {
-        &self.id
+    fn named(&self) -> &Named {
+        &self.named
     }
 
-    fn display_name(&self) -> &str {
-        &self.name
-    }
-
-    fn set_name(&mut self, name: &str) {
-        self.name = name.to_string();
+    fn named_mut(&mut self) -> &mut Named {
+        &mut self.named
     }
 
     fn source_type(&self) -> SourceType {
@@ -84,7 +78,7 @@ impl InputSource for StreamSource {
             // uridecodebin3 makes the srtsrc.
             crate::pipeline::hold_srt();
         }
-        let decode = make_el("uridecodebin3", &format!("stream-decode-{}", self.id))?;
+        let decode = make_el("uridecodebin3", &format!("stream-decode-{}", self.named.id))?;
         decode.set_property("uri", uri(&cfg.url)?);
         let (latency, transport) = (cfg.latency_ms, cfg.rtsp_transport);
         decode.connect("source-setup", false, move |args| {
@@ -96,7 +90,7 @@ impl InputSource for StreamSource {
             None
         });
         let bin = live::build_bin(LiveInput {
-            id: &self.id,
+            id: &self.named.id,
             source: decode,
             audio: self.devices.audio(&cfg.audio)?,
             format: cfg.format.as_ref(),

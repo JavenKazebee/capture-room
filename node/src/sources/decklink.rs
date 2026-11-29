@@ -20,7 +20,7 @@ use tracing::warn;
 use super::device::LocalDevices;
 use super::live::{self, LinkTracker, LiveAudio, LiveInput};
 use super::ltc::LtcTracker;
-use super::{ghost_pad, InputSource};
+use super::{ghost_pad, InputSource, Named};
 use crate::api::types::{
     ConfiguredSourceDto, DecklinkCardDto, DecklinkConnection, DecklinkDeviceDto, DecklinkModeDto,
     DecklinkProfile, DecklinkSourceConfig, DecklinkStatusDto, DecklinkUseDto, LinkState, LtcState,
@@ -561,8 +561,7 @@ pub fn validate_outputs(
 }
 
 pub struct DecklinkSource {
-    id: String,
-    name: String,
+    named: Named,
     config: DecklinkSourceConfig,
     devices: Arc<LocalDevices>,
     tracker: Arc<LinkTracker>,
@@ -578,8 +577,7 @@ impl DecklinkSource {
         devices: Arc<LocalDevices>,
     ) -> Self {
         Self {
-            id,
-            name,
+            named: Named { id, name },
             config,
             devices,
             tracker: Arc::default(),
@@ -599,7 +597,7 @@ impl DecklinkSource {
     /// once the live bin watches for them.
     fn capture(&self, d: &SubDevice) -> Result<(gst::Bin, [gst::Pad; 2])> {
         let cfg = &self.config;
-        let id = &self.id;
+        let id = &self.named.id;
         let profile = self.devices.decklink_profiles.get(&d.card);
         let vsrc = d.element("decklinkvideosrc", &format!("decklink-v-{id}"), profile)?;
         match cfg.mode.as_deref().filter(|m| !m.is_empty()) {
@@ -661,16 +659,12 @@ fn watch_video(pad: &gst::Pad, timecode: Arc<Mutex<Option<String>>>) {
 }
 
 impl InputSource for DecklinkSource {
-    fn id(&self) -> &str {
-        &self.id
+    fn named(&self) -> &Named {
+        &self.named
     }
 
-    fn display_name(&self) -> &str {
-        &self.name
-    }
-
-    fn set_name(&mut self, name: &str) {
-        self.name = name.to_string();
+    fn named_mut(&mut self) -> &mut Named {
+        &mut self.named
     }
 
     fn source_type(&self) -> SourceType {
@@ -705,7 +699,7 @@ impl InputSource for DecklinkSource {
         }
         let (capture, pads) = self.capture(&d)?;
         let bin = live::build_bin(LiveInput {
-            id: &self.id,
+            id: &self.named.id,
             source: capture.clone().upcast(),
             audio: LiveAudio::Source {
                 channels: cfg.channels,

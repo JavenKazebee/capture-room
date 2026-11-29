@@ -11,7 +11,7 @@ use gstreamer::{self as gst, glib, prelude::*};
 use super::device::{self, LocalDevices};
 use super::live::{self, LinkTracker, LiveInput};
 use super::ltc::LtcTracker;
-use super::InputSource;
+use super::{InputSource, Named};
 use crate::api::types::{LinkState, LtcState, SourceCapabilitiesDto, SourceType, WhipSourceConfig};
 use crate::pipeline::{loopback_http, loopback_port, make_el};
 
@@ -19,8 +19,7 @@ use crate::pipeline::{loopback_http, loopback_port, make_el};
 /// can't check a token, so it listens on loopback behind a [`Gate`].
 /// Plays black and silence while nobody publishes.
 pub struct WhipSource {
-    id: String,
-    name: String,
+    named: Named,
     config: WhipSourceConfig,
     devices: Arc<LocalDevices>,
     tracker: Arc<LinkTracker>,
@@ -36,8 +35,7 @@ impl WhipSource {
         devices: Arc<LocalDevices>,
     ) -> Self {
         Self {
-            id,
-            name,
+            named: Named { id, name },
             config,
             devices,
             tracker: Arc::default(),
@@ -48,16 +46,12 @@ impl WhipSource {
 }
 
 impl InputSource for WhipSource {
-    fn id(&self) -> &str {
-        &self.id
+    fn named(&self) -> &Named {
+        &self.named
     }
 
-    fn display_name(&self) -> &str {
-        &self.name
-    }
-
-    fn set_name(&mut self, name: &str) {
-        self.name = name.to_string();
+    fn named_mut(&mut self) -> &mut Named {
+        &mut self.named
     }
 
     fn source_type(&self) -> SourceType {
@@ -82,13 +76,13 @@ impl InputSource for WhipSource {
                 let _ = self.gate.set(gate);
             }
         }
-        let server = make_el("whipserversrc", &format!("whip-{}", self.id))?;
+        let server = make_el("whipserversrc", &format!("whip-{}", self.named.id))?;
         let signaller = server.property::<glib::Object>("signaller");
         signaller.set_property("host-addr", format!("http://127.0.0.1:{upstream}"));
         // LAN ingest: don't contact a public STUN server.
         signaller.set_property("stun-server", None::<String>);
         let bin = live::build_bin(LiveInput {
-            id: &self.id,
+            id: &self.named.id,
             source: server,
             audio: self.devices.audio(&cfg.audio).context("audio")?,
             format: cfg.format.as_ref(),

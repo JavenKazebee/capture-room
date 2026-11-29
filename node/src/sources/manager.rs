@@ -1408,12 +1408,12 @@ mod tests {
             host: "studio".into(),
             names: HashSet::from(["Program".to_string()]),
         };
-        let cam1 = NdiSource::named("CAM-1 (Camera 1)");
-        let cam2 = NdiSource::named("CAM-2 (Camera 2)");
+        let cam1 = NdiSource::sender("CAM-1 (Camera 1)");
+        let cam2 = NdiSource::sender("CAM-2 (Camera 2)");
 
         assert!(mgr.wants_ndi(&cam1, &own));
         assert!(mgr.wants_ndi(&cam2, &own));
-        assert!(!mgr.wants_ndi(&NdiSource::named("STUDIO (Program)"), &own));
+        assert!(!mgr.wants_ndi(&NdiSource::sender("STUDIO (Program)"), &own));
 
         mgr.set_ndi_subscriptions(NdiSubscriptionsInput {
             connect: NdiConnect::Chosen,
