@@ -355,8 +355,15 @@ fn add_level_branch(
     // Not waited on to start (see `add_producer_branch`).
     fakesink.set_property("async", false);
 
+    // Leaky: only the meters lose a reading when it backs up, instead of
+    // blocking the audio tee and with it the audio producer.
+    let lq = make_el("queue", "lq")?;
+    set_property(&lq, "leaky", "downstream")?;
+    lq.set_property("max-size-buffers", 0u32);
+    lq.set_property("max-size-bytes", 0u32);
+    lq.set_property("max-size-time", 100 * gst::ClockTime::MSECOND.nseconds());
     let chain = [
-        make_el("queue", "lq")?,
+        lq,
         make_el("audioconvert", "level-conv")?,
         level.clone(),
         fakesink,
@@ -376,6 +383,25 @@ fn add_producer_branch(
     kind: &str,
 ) -> Result<StreamProducer> {
     let queue = make_el("queue", &format!("{kind}-producer-queue"))?;
+    // Leaky, so a stalled producer thread drops its oldest buffers rather
+    // than block the tee, which would stall the thumbnail and level branches
+    // and, for sources whose audio and video share a thread (NDI), the other
+    // producer too. Consumers' appsrcs never block it (they drop past
+    // 500 ms), so it only fills if this thread is starved, and then frames
+    // are lost either way: here, or at a live source that can't push.
+    set_property(&queue, "leaky", "downstream")?;
+    queue.set_property("max-size-bytes", 0u32);
+    if kind == "video" {
+        // A few frames of jitter at any rate; the default 10 MB cap is less
+        // than one 4K frame, so it would drop on any hiccup.
+        queue.set_property("max-size-buffers", 5u32);
+        queue.set_property("max-size-time", 0u64);
+    } else {
+        // Audio drops are heard, and its buffers are small: keep as much as
+        // the consumers' appsrcs do.
+        queue.set_property("max-size-buffers", 0u32);
+        queue.set_property("max-size-time", 500 * gst::ClockTime::MSECOND.nseconds());
+    }
     let appsink = gst_app::AppSink::builder()
         .name(format!("{kind}-producer"))
         // Forward as soon as buffers arrive; recordings don't render.
@@ -402,6 +428,10 @@ pub struct FrameCount {
     /// Nanoseconds; `u64::MAX` until a timestamped frame arrives.
     last_pts: AtomicU64,
     skipped_ns: AtomicU64,
+    /// Nanoseconds; the last `DISCONT` frame as it left the source, before
+    /// the leaky producer queue, which marks frames after a drop `DISCONT`
+    /// too. `u64::MAX` if none.
+    source_discont: AtomicU64,
 }
 
 impl Default for FrameCount {
@@ -410,6 +440,7 @@ impl Default for FrameCount {
             frames: AtomicU64::new(0),
             last_pts: AtomicU64::new(u64::MAX),
             skipped_ns: AtomicU64::new(0),
+            source_discont: AtomicU64::new(u64::MAX),
         }
     }
 }
@@ -452,27 +483,54 @@ impl FrameCount {
 
 fn count_buffers(producer: &StreamProducer) -> Result<Arc<FrameCount>> {
     let count = Arc::new(FrameCount::default());
-    let counter = Arc::clone(&count);
-    producer
+    let sink_pad = producer
         .appsink()
         .static_pad("sink")
-        .context("producer sink pad")?
+        .context("producer sink pad")?;
+    let queue = sink_pad
+        .peer()
+        .and_then(|pad| pad.parent_element())
+        .context("producer queue")?;
+    let marker = Arc::clone(&count);
+    queue
+        .static_pad("sink")
+        .context("producer queue sink pad")?
         .add_probe(gst::PadProbeType::BUFFER, move |_, info| {
-            let Some(buffer) = info.buffer() else {
-                return gst::PadProbeReturn::Ok;
-            };
-            let pts = buffer.pts();
-            let gap = match (pts, counter.last_pts()) {
-                (Some(pts), Some(prev)) if buffer.flags().contains(gst::BufferFlags::DISCONT) => {
-                    // The gap, less the frame interval that would be there anyway.
-                    let interval = buffer.duration().unwrap_or(gst::ClockTime::ZERO);
-                    pts.saturating_sub(prev).saturating_sub(interval)
+            if let Some(buffer) = info.buffer() {
+                if let (true, Some(pts)) = (
+                    buffer.flags().contains(gst::BufferFlags::DISCONT),
+                    buffer.pts(),
+                ) {
+                    marker
+                        .source_discont
+                        .store(pts.nseconds(), Ordering::Release);
                 }
-                _ => gst::ClockTime::ZERO,
-            };
-            counter.record(pts, gap);
+            }
             gst::PadProbeReturn::Ok
         });
+    let counter = Arc::clone(&count);
+    sink_pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+        let Some(buffer) = info.buffer() else {
+            return gst::PadProbeReturn::Ok;
+        };
+        let pts = buffer.pts();
+        // Only a gap the source marked is skipped; one after a frame the
+        // queue dropped is a shortfall.
+        let marked = buffer.flags().contains(gst::BufferFlags::DISCONT)
+            && pts.is_some_and(|pts| {
+                counter.source_discont.load(Ordering::Acquire) == pts.nseconds()
+            });
+        let gap = match (pts, counter.last_pts()) {
+            (Some(pts), Some(prev)) if marked => {
+                // The gap, less the frame interval that would be there anyway.
+                let interval = buffer.duration().unwrap_or(gst::ClockTime::ZERO);
+                pts.saturating_sub(prev).saturating_sub(interval)
+            }
+            _ => gst::ClockTime::ZERO,
+        };
+        counter.record(pts, gap);
+        gst::PadProbeReturn::Ok
+    });
     Ok(count)
 }
 

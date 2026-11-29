@@ -11,7 +11,7 @@ use tracing::warn;
 use super::player::{self, Kind, QueueLimit};
 use super::{add_chain, InputSource};
 use crate::api::types::{FileSourceConfig, MediaInfo, SourceCapabilitiesDto, SourceType};
-use crate::pipeline::{capsfilter, make_el, set_property};
+use crate::pipeline::{capsfilter, make_el, make_video_el, set_property};
 
 /// Extensions the file browser lists as media files.
 pub const MEDIA_EXTENSIONS: &[&str] = &[
@@ -137,7 +137,7 @@ fn build_bin(id: &str, path: &str, media: &MediaInfo) -> Result<gst::Bin> {
         .unwrap_or(gst::ClockTime::ZERO);
 
     let vsrc = live_appsrc(&format!("file-vsrc-{id}"), latency)?;
-    let vconv = make_el("videoconvert", &format!("file-vconv-{id}"))?;
+    let vconv = make_video_el("videoconvert", &format!("file-vconv-{id}"))?;
     add_chain(&bin, &[vsrc.upcast_ref(), &vconv], "video")?;
 
     // Silence if the file has no audio.
