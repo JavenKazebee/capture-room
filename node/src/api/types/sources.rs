@@ -120,8 +120,9 @@ pub enum VideoTestPattern {
     Ball,
     #[serde(rename = "smpte75")]
     Smpte75,
+    /// Named `checkers-1` on the wire so nodes of other versions still read it.
     #[serde(rename = "checkers-1")]
-    Checkers1,
+    Checkers,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
