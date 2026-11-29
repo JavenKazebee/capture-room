@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { useStorage } from '@vueuse/core'
 import { toast } from 'vue-sonner'
 import { nodeApi } from '@/composables/useApi'
@@ -37,8 +37,6 @@ export const useRecordDeskStore = defineStore('recordDesk', () => {
   const nodeFilter = ref<string>('all')
   const typeFilter = ref<string>('all')
   const stateFilter = ref<StateFilter>('all')
-  /** A tag name, or 'all'. */
-  const tagFilter = ref<string>('all')
 
   const isLive = (s: Source) => !!recordings.activeForSource(s.node_id, s.id)
 
@@ -50,39 +48,28 @@ export const useRecordDeskStore = defineStore('recordDesk', () => {
     return ordered.value.filter(
       (s) =>
         (nodeFilter.value === 'all' || s.node_id === nodeFilter.value) &&
-        (tagFilter.value === 'all' || layout.hasTag(s.key, tagFilter.value)) &&
         (typeFilter.value === 'all' || s.source_type === typeFilter.value) &&
         (stateFilter.value === 'all' || (stateFilter.value === 'live') === isLive(s)) &&
         (!q || s.display_name.toLowerCase().includes(q) || s.id.toLowerCase().includes(q)),
     )
   })
 
-  // A tag that's gone (removed from its last feed) stops filtering instead of hiding everything.
-  watch(
-    () => layout.allTags,
-    (tags) => {
-      const t = tagFilter.value.toLowerCase()
-      if (tagFilter.value !== 'all' && layout.loaded && !tags.some((x) => x.toLowerCase() === t)) tagFilter.value = 'all'
-    },
-  )
-
   const filtered = computed(
     () =>
       !!query.value.trim() ||
       nodeFilter.value !== 'all' ||
       typeFilter.value !== 'all' ||
-      tagFilter.value !== 'all' ||
       stateFilter.value !== 'all',
   )
 
   function clearFilters() {
     query.value = ''
-    nodeFilter.value = typeFilter.value = tagFilter.value = 'all'
+    nodeFilter.value = typeFilter.value = 'all'
     stateFilter.value = 'all'
   }
 
   /** Selected source keys; `focusedKey` (the last tile clicked) is also what the I key opens. */
-  const { selected, focusedKey, select, selectRange, selectAll, clearSelection } = useSelection(() =>
+  const { selected, focusedKey, select, selectRange, selectAll, clearSelection, deselect } = useSelection(() =>
     visible.value.map((s) => s.key),
   )
   /** The tile whose info popover is open, if any. */
@@ -95,9 +82,23 @@ export const useRecordDeskStore = defineStore('recordDesk', () => {
     return selected.value.has(key) && selected.value.size > 1 ? [...selected.value] : [key]
   }
 
-  /** Select every shown feed with this tag. */
-  function selectTag(tag: string) {
-    selectAll(visible.value.filter((s) => layout.hasTag(s.key, tag)).map((s) => s.key))
+  /** Shown feeds with this tag, in order. Tags select feeds and never hide them. */
+  function taggedKeys(tag: string) {
+    return visible.value.filter((s) => layout.hasTag(s.key, tag)).map((s) => s.key)
+  }
+
+  /** Select every shown feed with this tag; `add` keeps the current selection too. */
+  function selectTag(tag: string, add = false) {
+    const keys = taggedKeys(tag)
+    if (!keys.length) return
+    selectAll(add ? [...new Set([...selected.value, ...keys])] : keys)
+  }
+
+  /** A tag chip: selects its feeds, or deselects them when they're all selected already. */
+  function toggleTag(tag: string, add = false) {
+    const keys = taggedKeys(tag)
+    if (keys.length && keys.every((k) => selected.value.has(k))) deselect(keys)
+    else selectTag(tag, add)
   }
 
   const selectedSources = computed(() => sources.sources.filter((s) => selected.value.has(s.key)))
@@ -335,7 +336,6 @@ export const useRecordDeskStore = defineStore('recordDesk', () => {
     nodeFilter,
     typeFilter,
     stateFilter,
-    tagFilter,
     ordered,
     visible,
     filtered,
@@ -345,7 +345,9 @@ export const useRecordDeskStore = defineStore('recordDesk', () => {
     infoKey,
     tagsKey,
     tagScope,
+    taggedKeys,
     selectTag,
+    toggleTag,
     select,
     selectRange,
     selectAll,
