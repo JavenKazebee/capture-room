@@ -29,7 +29,7 @@ use crate::pipeline::profile::{
 };
 use crate::pipeline::slate::{self, LegSlate};
 use crate::session;
-use crate::sources::manager::{apply_marker_update, MarkError, StopOutcome, StopResult};
+use crate::sources::recording_sessions::{apply_marker_update, MarkError, StopOutcome, StopResult};
 use crate::state::AppState;
 use crate::storage;
 
