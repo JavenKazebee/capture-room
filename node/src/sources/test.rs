@@ -2,21 +2,23 @@ use anyhow::Result;
 use chrono::Timelike;
 use gstreamer::{self as gst, prelude::*};
 
-use super::{add_chain, InputSource};
+use super::{add_chain, InputSource, Named};
 use crate::api::types::{
     AudioTestSignal, SourceCapabilitiesDto, SourceType, TestSourceConfig, VideoTestPattern,
 };
 use crate::pipeline::{capsfilter, make_el, make_video_el, set_property};
 
 pub struct TestSource {
-    id: String,
-    name: String,
+    named: Named,
     config: TestSourceConfig,
 }
 
 impl TestSource {
     pub fn new(id: String, name: String, config: TestSourceConfig) -> Self {
-        Self { id, name, config }
+        Self {
+            named: Named { id, name },
+            config,
+        }
     }
 }
 
@@ -82,16 +84,12 @@ fn build_bin(id: &str, cfg: &TestSourceConfig) -> Result<gst::Bin> {
 }
 
 impl InputSource for TestSource {
-    fn id(&self) -> &str {
-        &self.id
+    fn named(&self) -> &Named {
+        &self.named
     }
 
-    fn display_name(&self) -> &str {
-        &self.name
-    }
-
-    fn set_name(&mut self, name: &str) {
-        self.name = name.to_string();
+    fn named_mut(&mut self) -> &mut Named {
+        &mut self.named
     }
 
     fn source_type(&self) -> SourceType {
@@ -113,7 +111,7 @@ impl InputSource for TestSource {
     }
 
     fn build_bin(&self) -> Result<gst::Element> {
-        Ok(build_bin(&self.id, &self.config)?.upcast())
+        Ok(build_bin(&self.named.id, &self.config)?.upcast())
     }
 
     fn timecode(&self) -> Option<String> {

@@ -7,7 +7,10 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::ws::{Message, Utf8Bytes, WebSocket};
+use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
+use axum::extract::State;
+use axum::routing::get;
+use axum::Router;
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use tokio::sync::broadcast;
 use tracing::{debug, warn};
@@ -26,6 +29,31 @@ const CHANNEL_CAPACITY: usize = 1024;
 /// the JSON again: on a controller every relayed event goes to every client.
 pub fn channel() -> (broadcast::Sender<Utf8Bytes>, broadcast::Receiver<Utf8Bytes>) {
     broadcast::channel(CHANNEL_CAPACITY)
+}
+
+/// `/ws` and `/ws/thumbnails`. `merged` adds what peers relay while this
+/// node is a controller.
+pub fn routes(merged: bool) -> Router<Arc<AppState>> {
+    Router::new()
+        .route(
+            "/ws",
+            get(
+                move |State(state): State<Arc<AppState>>, upgrade: WebSocketUpgrade| async move {
+                    let rx = state.subscribe(merged);
+                    let token_changed = state.access_token.subscribe();
+                    upgrade.on_upgrade(move |socket| handle(socket, rx, token_changed))
+                },
+            ),
+        )
+        .route(
+            "/ws/thumbnails",
+            get(
+                move |State(state): State<Arc<AppState>>, upgrade: WebSocketUpgrade| async move {
+                    upgrade
+                        .on_upgrade(move |socket| crate::thumbnails::serve(socket, state, merged))
+                },
+            ),
+        )
 }
 
 /// Serialize `event`, stamped with the `node_id` of the node it describes.

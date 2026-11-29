@@ -9,7 +9,7 @@ use gstreamer_pbutils as gst_pbutils;
 use tracing::warn;
 
 use super::player::{self, Kind, QueueLimit};
-use super::{add_chain, InputSource};
+use super::{add_chain, InputSource, Named};
 use crate::api::types::{FileSourceConfig, MediaInfo, SourceCapabilitiesDto, SourceType};
 use crate::pipeline::{capsfilter, make_el, make_video_el, set_property};
 
@@ -35,14 +35,16 @@ pub fn audio_channels(media: &MediaInfo) -> u32 {
 /// monitor's bin, restamped with the monitor's running time, so the player can
 /// loop with a flushing seek without disturbing the monitor.
 pub struct FileSource {
-    id: String,
-    name: String,
+    named: Named,
     config: FileSourceConfig,
 }
 
 impl FileSource {
     pub fn new(id: String, name: String, config: FileSourceConfig) -> Self {
-        Self { id, name, config }
+        Self {
+            named: Named { id, name },
+            config,
+        }
     }
 
     fn media(&self) -> Result<&MediaInfo> {
@@ -56,16 +58,12 @@ impl FileSource {
 }
 
 impl InputSource for FileSource {
-    fn id(&self) -> &str {
-        &self.id
+    fn named(&self) -> &Named {
+        &self.named
     }
 
-    fn display_name(&self) -> &str {
-        &self.name
-    }
-
-    fn set_name(&mut self, name: &str) {
-        self.name = name.to_string();
+    fn named_mut(&mut self) -> &mut Named {
+        &mut self.named
     }
 
     fn source_type(&self) -> SourceType {
@@ -88,7 +86,7 @@ impl InputSource for FileSource {
     }
 
     fn build_bin(&self) -> Result<gst::Element> {
-        Ok(build_bin(&self.id, &self.config.path, self.media()?)?.upcast())
+        Ok(build_bin(&self.named.id, &self.config.path, self.media()?)?.upcast())
     }
 }
 

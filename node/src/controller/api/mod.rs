@@ -12,8 +12,7 @@ mod schedules;
 use std::sync::Arc;
 
 use axum::{
-    extract::{ws::WebSocketUpgrade, State},
-    response::Response,
+    extract::State,
     routing::{get, put},
     Json, Router,
 };
@@ -32,8 +31,7 @@ pub fn router() -> Router<Arc<AppState>> {
             "/api/v1/controller/clock",
             get(get_controller_clock).put(put_controller_clock),
         )
-        .route("/ws", get(ws_handler))
-        .route("/ws/thumbnails", get(thumbnails_ws_handler))
+        .merge(ws::routes(true))
         .route("/ws/logs", get(crate::logs::relay_ws))
         .merge(nodes::router())
         .merge(presets::router())
@@ -99,18 +97,4 @@ async fn put_controller_clock(
     state.clock.set_own_mode(Some(mode));
     state.emit(&WsEvent::NodeUpdated);
     Ok(Json(controller_clock(&state).await?))
-}
-
-async fn ws_handler(State(state): State<Arc<AppState>>, upgrade: WebSocketUpgrade) -> Response {
-    let rx = state.subscribe(true);
-    let token_changed = state.access_token.subscribe();
-    upgrade.on_upgrade(move |socket| ws::handle(socket, rx, token_changed))
-}
-
-/// This node's thumbnails and, while a controller, its peers'.
-async fn thumbnails_ws_handler(
-    State(state): State<Arc<AppState>>,
-    upgrade: WebSocketUpgrade,
-) -> Response {
-    upgrade.on_upgrade(move |socket| crate::thumbnails::serve(socket, state, true))
 }

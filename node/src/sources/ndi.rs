@@ -14,15 +14,14 @@ use anyhow::{Context, Result};
 use gstreamer::{self as gst, prelude::*};
 use tracing::warn;
 
-use super::{add_ghost_pad, InputSource};
+use super::{add_ghost_pad, InputSource, Named};
 use crate::api::types::{SourceCapabilitiesDto, SourceType};
 use crate::pipeline::{make_el, make_video_el};
 
 pub struct NdiSource {
-    id: String,
+    named: Named,
     ndi_name: String,
     url_address: String,
-    name: String,
     /// What the sender sees this node as (see [`receiver_name`]).
     receiver: String,
 }
@@ -140,9 +139,11 @@ fn device_to_source(device: gst::Device, receiver: &str) -> Option<NdiSource> {
     let props = device.properties()?;
     let ndi_name: String = props.get("ndi-name").ok()?;
     Some(NdiSource {
-        id: ndi_source_id(&ndi_name),
+        named: Named {
+            id: ndi_source_id(&ndi_name),
+            name: device.display_name().to_string(),
+        },
         url_address: props.get("url-address").ok().unwrap_or_default(),
-        name: device.display_name().to_string(),
         ndi_name,
         receiver: receiver.to_string(),
     })
@@ -171,12 +172,14 @@ impl NdiSource {
 
     /// A sender as the monitor would find it, for tests.
     #[cfg(test)]
-    pub fn named(ndi_name: &str) -> Self {
+    pub fn sender(ndi_name: &str) -> Self {
         Self {
-            id: ndi_source_id(ndi_name),
+            named: Named {
+                id: ndi_source_id(ndi_name),
+                name: ndi_name.into(),
+            },
             ndi_name: ndi_name.into(),
             url_address: String::new(),
-            name: ndi_name.into(),
             receiver: receiver_name("test"),
         }
     }
@@ -201,12 +204,12 @@ impl OwnSenders {
 }
 
 impl InputSource for NdiSource {
-    fn id(&self) -> &str {
-        &self.id
+    fn named(&self) -> &Named {
+        &self.named
     }
 
-    fn display_name(&self) -> &str {
-        &self.name
+    fn named_mut(&mut self) -> &mut Named {
+        &mut self.named
     }
 
     fn source_type(&self) -> SourceType {
@@ -223,7 +226,13 @@ impl InputSource for NdiSource {
     }
 
     fn build_bin(&self) -> Result<gst::Element> {
-        Ok(build_bin(&self.id, &self.ndi_name, &self.url_address, &self.receiver)?.upcast())
+        Ok(build_bin(
+            &self.named.id,
+            &self.ndi_name,
+            &self.url_address,
+            &self.receiver,
+        )?
+        .upcast())
     }
 }
 

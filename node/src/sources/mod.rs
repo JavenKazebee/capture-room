@@ -37,14 +37,32 @@ use crate::api::types::{
     SourceType,
 };
 
+/// A source's id and display name, which every [`InputSource`] carries.
+pub struct Named {
+    pub id: String,
+    pub name: String,
+}
+
 /// Every input source. A source is a cheap description a rescan can rebuild;
 /// [`InputSource::build_bin`] makes a fresh bin each time a monitor starts.
 pub trait InputSource: Send + Sync {
-    fn id(&self) -> &str;
-    fn display_name(&self) -> &str;
+    fn named(&self) -> &Named;
+    fn named_mut(&mut self) -> &mut Named;
+
+    fn id(&self) -> &str {
+        &self.named().id
+    }
+
+    fn display_name(&self) -> &str {
+        &self.named().name
+    }
+
     /// Rename a source a rescan keeps: the name is never part of a
     /// fingerprint, so a rename doesn't restart anything.
-    fn set_name(&mut self, _name: &str) {}
+    fn set_name(&mut self, name: &str) {
+        name.clone_into(&mut self.named_mut().name);
+    }
+
     fn source_type(&self) -> SourceType;
     /// The source's format, if known before it starts producing.
     fn capabilities(&self) -> Option<SourceCapabilitiesDto>;

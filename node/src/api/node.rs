@@ -7,9 +7,8 @@
 use std::sync::Arc;
 
 use axum::{
-    extract::{ws::WebSocketUpgrade, ConnectInfo, Query, State},
+    extract::{ConnectInfo, Query, State},
     http::StatusCode,
-    response::Response,
     routing::{get, post},
     Json, Router,
 };
@@ -37,8 +36,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/fs/dirs", get(get_dirs).post(post_dir))
         .route("/checks", get(get_checks))
         .route("/checks/request", post(post_check_request))
-        .route("/ws", get(ws_handler))
-        .route("/ws/thumbnails", get(thumbnails_ws_handler))
+        .merge(ws::routes(false))
         .route("/logs", get(crate::logs::get_logs))
         .route("/ws/logs", get(crate::logs::local_ws))
         .route("/update", get(get_update).post(post_update))
@@ -238,18 +236,4 @@ async fn post_dir(Json(req): Json<CreateFolderRequest>) -> ApiResult<Json<Folder
             .await?
             .map_err(folder_error)?;
     Ok(Json(folder))
-}
-
-async fn ws_handler(State(state): State<Arc<AppState>>, upgrade: WebSocketUpgrade) -> Response {
-    let rx = state.subscribe(false);
-    let token_changed = state.access_token.subscribe();
-    upgrade.on_upgrade(move |socket| ws::handle(socket, rx, token_changed))
-}
-
-/// This node's thumbnails only (see [`crate::thumbnails`]).
-async fn thumbnails_ws_handler(
-    State(state): State<Arc<AppState>>,
-    upgrade: WebSocketUpgrade,
-) -> Response {
-    upgrade.on_upgrade(move |socket| crate::thumbnails::serve(socket, state, false))
 }
