@@ -46,6 +46,15 @@ async fn proxy(Path(path): Path<String>, req: Request) -> Response {
     let Some(port) = whep::port(&mount) else {
         return cors((StatusCode::NOT_FOUND, "no WHEP output here").into_response());
     };
+    // A burst of offers can pass this together before the sink counts them:
+    // the cap bounds encodes, it needn't be exact.
+    if method == Method::POST && whep::full(&mount) {
+        let msg = format!(
+            "this output already has {} viewers: close one to watch",
+            whep::MAX_VIEWERS
+        );
+        return cors((StatusCode::TOO_MANY_REQUESTS, msg).into_response());
+    }
 
     let (parts, body) = req.into_parts();
     let body = match to_bytes(body, MAX_BODY).await {

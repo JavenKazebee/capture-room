@@ -37,6 +37,11 @@ const socket = reconnectingSocket({
       // Events sent while disconnected are lost (a recording that stopped or
       // failed, a node that went away), so reload rather than show stale state.
       reloadAfterReconnect()
+    } else {
+      // Feed status only comes on a change, and a node sends its own again to
+      // a new socket, but not its peers': a load answered before this socket
+      // opened would miss a peer's change in between.
+      useSourcesStore().loadSources()
     }
   },
   onMessage: (data) => handleEvent(data as NodeEvent),
@@ -125,7 +130,7 @@ function handleEvent(event: NodeEvent) {
       break
 
     case 'audio.levels':
-      audioLevels.set(sourceKey(nodeId, event.source_id), event.channels)
+      for (const s of event.sources) audioLevels.set(sourceKey(nodeId, s.source_id), s.channels)
       break
 
     case 'benchmark.updated':

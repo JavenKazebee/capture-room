@@ -15,6 +15,14 @@ pub struct ChannelLevelDto {
     pub rms_db: f64,
 }
 
+/// One source's levels in an `audio.levels` event.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "export-types", derive(TS), ts(export))]
+pub struct SourceLevelsDto {
+    pub source_id: String,
+    pub channels: Vec<ChannelLevelDto>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 #[cfg_attr(feature = "export-types", derive(TS), ts(export))]
@@ -77,6 +85,8 @@ pub enum WsEvent {
     /// follows `minutes` behind.
     #[serde(rename = "replay.buffers")]
     ReplayBuffers { buffers: Vec<ReplayBufferDto> },
+    /// A source's timecode, monitor error, link, LTC or format: when one
+    /// changes, and to a client as it connects.
     #[serde(rename = "feed.status")]
     FeedStatus {
         source_id: String,
@@ -86,11 +96,11 @@ pub enum WsEvent {
         ltc: Option<LtcState>,
         capabilities: Option<SourceCapabilitiesDto>,
     },
+    /// The sources whose levels moved since the last, ~10 times a second.
+    /// A source left out still reads what it last did; silence is sent once,
+    /// as it falls silent.
     #[serde(rename = "audio.levels")]
-    AudioLevels {
-        source_id: String,
-        channels: Vec<ChannelLevelDto>,
-    },
+    AudioLevels { sources: Vec<SourceLevelsDto> },
     /// A benchmark started, began a step, finished a step, or ended.
     #[serde(rename = "benchmark.updated")]
     BenchmarkUpdated { run: Box<BenchmarkRunDto> },

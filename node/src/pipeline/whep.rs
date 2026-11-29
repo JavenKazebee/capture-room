@@ -3,8 +3,14 @@
 //! API proxies `/whep/<path>` to it (`api::whep`), so every channel shares
 //! one address and cross-origin pages can connect. Media is encoded per
 //! viewer and goes over ICE.
+//!
+//! Each viewer costs a full encode (x264 where there's no hardware encoder
+//! `webrtcsink` can drive, as on macOS), so an output takes at most
+//! [`MAX_VIEWERS`] at once. The resolution stays the program's: these are
+//! real outputs that players on the network take, not just previews.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use anyhow::{Context, Result};
@@ -17,12 +23,30 @@ use super::output::{count_receivers, OutputPipeline, OutputSink, PipelineOutput,
 /// Elements a WHEP output needs.
 pub const WHEP_ELEMENTS: &[&str] = &["whepserversink", "webrtcbin", "nicesink", "opusenc"];
 
-/// Mount path → the local port its signaller serves.
-static MOUNTS: LazyLock<Mutex<HashMap<String, u16>>> = LazyLock::new(Mutex::default);
+/// Viewers one output takes at once: a few people checking the program in
+/// browsers, without every one costing a CPU encode.
+pub const MAX_VIEWERS: u32 = 4;
+
+struct Mount {
+    port: u16,
+    viewers: Arc<AtomicU32>,
+}
+
+/// Mount path → its signaller's local port and viewer count.
+static MOUNTS: LazyLock<Mutex<HashMap<String, Mount>>> = LazyLock::new(Mutex::default);
 
 /// The local port serving mount path `path` (like `/main`).
 pub fn port(path: &str) -> Option<u16> {
-    MOUNTS.lock().unwrap().get(path).copied()
+    MOUNTS.lock().unwrap().get(path).map(|m| m.port)
+}
+
+/// Whether the output at `path` has [`MAX_VIEWERS`] already.
+pub fn full(path: &str) -> bool {
+    MOUNTS
+        .lock()
+        .unwrap()
+        .get(path)
+        .is_some_and(|m| m.viewers.load(Ordering::Relaxed) >= MAX_VIEWERS)
 }
 
 /// Rank encoders `webrtcsink` can't drive NONE so it doesn't pick them, and
@@ -74,8 +98,13 @@ impl OutputSink for WhepOutput {
             anyhow::bail!("another channel serves {} over WHEP", self.path);
         }
         let port = super::loopback_port().context("find a port for WHEP")?;
-        let output = PipelineOutput::start(monitor, self.label(), self.build(port)?)?;
-        MOUNTS.lock().unwrap().insert(self.path.clone(), port);
+        let pipeline = self.build(port)?;
+        let viewers = pipeline.receivers.clone().context("WHEP viewer count")?;
+        let output = PipelineOutput::start(monitor, self.label(), pipeline)?;
+        MOUNTS
+            .lock()
+            .unwrap()
+            .insert(self.path.clone(), Mount { port, viewers });
         Ok(Box::new(WhepMount {
             output,
             path: self.path.clone(),

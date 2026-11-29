@@ -25,15 +25,15 @@ export type Source = SourceDto & {
   key: string
 }
 
-// Audio levels updated ~10fps — shallow to avoid deep reactivity overhead.
-// Keyed by sourceKey(node_id, source_id).
+// Audio levels updated up to ~10fps, a source only when its levels move —
+// shallow to avoid deep reactivity overhead. Keyed by sourceKey(node_id, source_id).
 export const audioLevels = shallowReactive(new Map<string, ChannelLevelDto[]>())
 
 /** Source types a node is configured with, rather than discovering them. */
 export type ConfiguredKind = Exclude<SourceType, 'ndi'>
 export const CONFIGURED_TYPES: readonly SourceType[] = ['test', 'file', 'stream', 'device', 'decklink', 'whip', 'channel']
 
-/** The parts of a source that `feed.status` repeats every second. */
+/** The parts of a source that `feed.status` sends when they change. */
 type FeedStatus = Pick<SourceDto, 'timecode' | 'error' | 'link' | 'ltc' | 'capabilities'>
 
 export const useSourcesStore = defineStore('sources', () => {

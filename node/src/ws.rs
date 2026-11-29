@@ -2,15 +2,19 @@
 //! and the `node_id` it describes. `/api/v1/node/ws` sends this node's own; `/ws`
 //! adds those relayed from peers while it's a controller.
 
+use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::ws::{Message, WebSocket};
+use axum::extract::ws::{Message, Utf8Bytes, WebSocket};
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use tokio::sync::broadcast;
 use tracing::{debug, warn};
 
-use crate::api::types::{NodeEvent, ReplayBufferDto, TransportState, WsEvent};
+use crate::api::types::{
+    ChannelLevelDto, NodeEvent, ReplayBufferDto, SourceLevelsDto, TransportState, WsEvent,
+};
 use crate::pipeline::replay::SEGMENT;
 use crate::state::AppState;
 
@@ -18,15 +22,18 @@ use crate::state::AppState;
 /// every relayed peer event: ~2s of burst at a few hundred events/s.
 const CHANNEL_CAPACITY: usize = 1024;
 
-pub fn channel() -> (broadcast::Sender<String>, broadcast::Receiver<String>) {
+/// Messages are reference-counted, so each client's copy is a pointer, not
+/// the JSON again: on a controller every relayed event goes to every client.
+pub fn channel() -> (broadcast::Sender<Utf8Bytes>, broadcast::Receiver<Utf8Bytes>) {
     broadcast::channel(CHANNEL_CAPACITY)
 }
 
 /// Serialize `event`, stamped with the `node_id` of the node it describes.
-pub fn encode(node_id: &str, event: &WsEvent) -> Option<String> {
+pub fn encode(node_id: &str, event: &WsEvent) -> Option<Utf8Bytes> {
     serde_json::to_string(&NodeEvent { node_id, event })
         .inspect_err(|e| warn!(error = %e, "failed to serialize WsEvent"))
         .ok()
+        .map(Utf8Bytes::from)
 }
 
 /// How often a client is pinged. One that has sent nothing, not even the
@@ -42,7 +49,7 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// the access token changes.
 pub async fn handle(
     socket: WebSocket,
-    rx: broadcast::Receiver<String>,
+    rx: broadcast::Receiver<Utf8Bytes>,
     token_changed: tokio::sync::watch::Receiver<()>,
 ) {
     let (sender, receiver) = socket.split();
@@ -60,7 +67,7 @@ async fn send<S: Sink<Message> + Unpin>(sender: &mut S, msg: Message) -> bool {
 async fn drive<S, R, E>(
     mut sender: S,
     mut receiver: R,
-    mut rx: broadcast::Receiver<String>,
+    mut rx: broadcast::Receiver<Utf8Bytes>,
     mut token_changed: tokio::sync::watch::Receiver<()>,
     ping_every: Duration,
 ) where
@@ -88,7 +95,7 @@ async fn drive<S, R, E>(
             result = rx.recv() => {
                 match result {
                     Ok(msg) => {
-                        if !send(&mut sender, Message::Text(msg.into())).await {
+                        if !send(&mut sender, Message::Text(msg)).await {
                             break;
                         }
                     }
@@ -172,25 +179,142 @@ impl ReplayWatch {
     }
 }
 
-/// Emit this node's periodic events: audio levels every tick (~10 fps),
-/// timecode and recording stats at 1 Hz, replay buffers on a change. Thumbnails have their own
-/// sockets (see [`crate::thumbnails`]).
+/// The bottom of the UI's meter scale: anything quieter reads as silence.
+const SILENCE_DB: f64 = -60.0;
+/// A level that moved less than this since it was sent isn't sent again.
+const LEVEL_STEP_DB: f64 = 0.5;
+
+/// Decides which sources' levels go in a tick's `audio.levels` event: those
+/// that moved, so a silent or steady source costs nothing per tick.
+#[derive(Default)]
+struct LevelWatch {
+    last: HashMap<String, Vec<ChannelLevelDto>>,
+}
+
+impl LevelWatch {
+    fn changed(&mut self, now: Vec<(String, Vec<ChannelLevelDto>)>) -> Vec<SourceLevelsDto> {
+        let mut out = Vec::new();
+        let mut seen = HashMap::with_capacity(now.len());
+        for (source_id, channels) in now {
+            let channels: Vec<_> = channels.into_iter().map(Self::floor).collect();
+            let moved = self.last.get(&source_id).is_none_or(|was| {
+                was.len() != channels.len()
+                    || was.iter().zip(&channels).any(|(a, b)| {
+                        Self::moved(a.peak_db, b.peak_db) || Self::moved(a.rms_db, b.rms_db)
+                    })
+            });
+            let kept = match self.last.remove(&source_id) {
+                Some(was) if !moved => was,
+                _ => {
+                    out.push(SourceLevelsDto {
+                        source_id: source_id.clone(),
+                        channels: channels.clone(),
+                    });
+                    channels
+                }
+            };
+            seen.insert(source_id, kept);
+        }
+        // A source that stops metering is sent afresh when it starts again.
+        self.last = seen;
+        out
+    }
+
+    /// Below the scale is silence, sent as -inf (JSON null) like the
+    /// `level` element's own.
+    fn floor(mut ch: ChannelLevelDto) -> ChannelLevelDto {
+        for db in [&mut ch.peak_db, &mut ch.rms_db] {
+            if db.is_nan() || *db <= SILENCE_DB {
+                *db = f64::NEG_INFINITY;
+            }
+        }
+        ch
+    }
+
+    fn moved(was: f64, now: f64) -> bool {
+        match (was.is_finite(), now.is_finite()) {
+            (true, true) => (was - now).abs() >= LEVEL_STEP_DB,
+            (a, b) => a != b,
+        }
+    }
+}
+
+/// Sends a `feed.status` per source only when it changes. What was sent is
+/// kept encoded: comparing the JSON needs nothing of the types inside.
+#[derive(Default)]
+struct FeedWatch {
+    last: HashMap<String, Utf8Bytes>,
+}
+
+impl FeedWatch {
+    /// `now`'s sources' encoded statuses, keeping those that differ from what
+    /// was last sent.
+    fn changed(&mut self, now: Vec<(String, Utf8Bytes)>) -> Vec<Utf8Bytes> {
+        let mut out = Vec::new();
+        let mut seen = HashMap::with_capacity(now.len());
+        for (source_id, json) in now {
+            if self.last.get(&source_id) != Some(&json) {
+                out.push(json.clone());
+            }
+            seen.insert(source_id, json);
+        }
+        self.last = seen;
+        out
+    }
+}
+
+/// Emit this node's periodic events: audio levels that moved every tick
+/// (~10 fps), recording stats at 1 Hz, feed status and replay buffers on a
+/// change. A client that subscribes gets every source's feed status and
+/// levels on the next tick: a page as it loads, and a controller's relay as
+/// it reconnects, which also catches the controller's pages up on what
+/// changed while it was away. Thumbnails have their own sockets (see
+/// [`crate::thumbnails`]).
 pub fn spawn_emitter(state: Arc<AppState>) {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_millis(100));
         let mut tick: u32 = 0;
         let mut replay = ReplayWatch::default();
+        let mut levels = LevelWatch::default();
+        let mut feeds = FeedWatch::default();
         loop {
             interval.tick().await;
             tick = tick.wrapping_add(1);
 
+            let resend = state.resend_state.swap(false, Ordering::Relaxed);
+            if resend {
+                levels = LevelWatch::default();
+                replay = ReplayWatch::default();
+                feeds = FeedWatch::default();
+            }
+
             let mgr = state.source_manager.read().await;
 
-            for (source_id, channels) in mgr.all_audio_levels() {
-                state.emit(&WsEvent::AudioLevels {
-                    source_id,
-                    channels,
-                });
+            let sources = levels.changed(mgr.all_audio_levels());
+            if !sources.is_empty() {
+                state.emit(&WsEvent::AudioLevels { sources });
+            }
+
+            // Timecode moves once a second, so status is checked as often.
+            if resend || tick.is_multiple_of(10) {
+                let now = mgr
+                    .sources()
+                    .iter()
+                    .filter_map(|source| {
+                        let event = WsEvent::FeedStatus {
+                            source_id: source.id().to_string(),
+                            timecode: source.timecode(),
+                            error: mgr.monitor_error(source.id()),
+                            link: mgr.link(source.as_ref()),
+                            ltc: source.ltc(),
+                            capabilities: crate::api::node::capabilities(&mgr, source.as_ref()),
+                        };
+                        Some((source.id().to_string(), encode(&state.node_id, &event)?))
+                    })
+                    .collect();
+                for json in feeds.changed(now) {
+                    state.emit_encoded(json);
+                }
             }
 
             if tick.is_multiple_of(10) {
@@ -200,16 +324,6 @@ pub fn spawn_emitter(state: Arc<AppState>) {
                         source_id: session.source_id,
                         dropped_frames: session.dropped_frames,
                         files: session.files,
-                    });
-                }
-                for source in mgr.sources() {
-                    state.emit(&WsEvent::FeedStatus {
-                        source_id: source.id().to_string(),
-                        timecode: source.timecode(),
-                        error: mgr.monitor_error(source.id()),
-                        link: mgr.link(source.as_ref()),
-                        ltc: source.ltc(),
-                        capabilities: crate::api::node::capabilities(&mgr, source.as_ref()),
                     });
                 }
                 let buffers = mgr.replay_buffers(state.clock.utc_offset_us());
@@ -255,7 +369,7 @@ mod tests {
         got: mpsc::Receiver<Message>,
         say: mpsc::Sender<Result<Message, Infallible>>,
         done: tokio::task::JoinHandle<()>,
-        _events: broadcast::Sender<String>,
+        _events: broadcast::Sender<Utf8Bytes>,
         _token: tokio::sync::watch::Sender<()>,
     }
 
@@ -345,6 +459,59 @@ mod tests {
         stopped.now_us = 90 * S;
         assert!(watch.changed(vec![stopped]).is_none());
         assert!(watch.changed(Vec::new()).is_some());
+    }
+
+    fn levels(source: &str, peaks: &[f64]) -> (String, Vec<ChannelLevelDto>) {
+        let channels = peaks
+            .iter()
+            .map(|&peak_db| ChannelLevelDto {
+                peak_db,
+                rms_db: peak_db - 3.0,
+            })
+            .collect();
+        (source.into(), channels)
+    }
+
+    fn sent(out: &[SourceLevelsDto]) -> Vec<&str> {
+        out.iter().map(|s| s.source_id.as_str()).collect()
+    }
+
+    #[test]
+    fn levels_are_sent_when_they_move_and_silence_once() {
+        let mut watch = LevelWatch::default();
+        let first = watch.changed(vec![levels("a", &[-20.0]), levels("b", &[-90.0])]);
+        assert_eq!(sent(&first), ["a", "b"]);
+        // Below the scale is silence.
+        assert_eq!(first[1].channels[0].peak_db, f64::NEG_INFINITY);
+        // Steady, and still silent: nothing.
+        let out = watch.changed(vec![levels("a", &[-20.2]), levels("b", &[-75.0])]);
+        assert!(out.is_empty());
+        // Drift adds up against what was sent, not the last reading.
+        let out = watch.changed(vec![levels("a", &[-20.6]), levels("b", &[-30.0])]);
+        assert_eq!(sent(&out), ["a", "b"]);
+        // Falling silent is sent; a source that stops metering, again on its return.
+        let out = watch.changed(vec![levels("a", &[f64::NEG_INFINITY])]);
+        assert_eq!(sent(&out), ["a"]);
+        assert_eq!(sent(&watch.changed(vec![levels("b", &[-30.0])])), ["b"]);
+    }
+
+    #[test]
+    fn feed_status_is_sent_on_a_change() {
+        let mut watch = FeedWatch::default();
+        let a1 = Utf8Bytes::from("a1");
+        let b1 = Utf8Bytes::from("b1");
+        assert_eq!(
+            watch.changed(vec![("a".into(), a1.clone()), ("b".into(), b1.clone())]),
+            [a1.clone(), b1.clone()]
+        );
+        let a2 = Utf8Bytes::from("a2");
+        assert_eq!(
+            watch.changed(vec![("a".into(), a2.clone()), ("b".into(), b1.clone())]),
+            std::slice::from_ref(&a2)
+        );
+        assert!(watch.changed(vec![("a".into(), a2)]).is_empty());
+        // Gone and back.
+        assert_eq!(watch.changed(vec![("b".into(), b1.clone())]), [b1]);
     }
 
     #[test]
