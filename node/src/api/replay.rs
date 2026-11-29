@@ -24,7 +24,7 @@ use crate::api::types::{
 };
 use crate::benchmark;
 use crate::db::{self, ReplayClipRow};
-use crate::pipeline::profile;
+use crate::pipeline::paths;
 use crate::pipeline::replay::{self, ReplaySpan};
 use crate::sources::channel::{check_rate, ClipRequest, ReplayClip};
 use crate::state::AppState;
@@ -474,7 +474,7 @@ async fn delete_clip_group(
 /// one the library still lists (a deleted export shows there as missing).
 fn free_path(dir: &Path, name: &str, listed: &HashSet<String>) -> std::path::PathBuf {
     let stem = name.trim().trim_start_matches('.');
-    let stem = profile::sanitize(if stem.is_empty() { "Replay clip" } else { stem });
+    let stem = paths::sanitize(if stem.is_empty() { "Replay clip" } else { stem });
     let mut path = dir.join(format!("{stem}.mov"));
     let mut n = 2;
     while path.exists() || listed.contains(&*path.to_string_lossy()) {

@@ -10,7 +10,7 @@ use sysinfo::Disks;
 use crate::api::types::{
     DirEntryDto, DirListingDto, FolderDto, FolderKind, FolderListingDto, StorageVolumeDto,
 };
-use crate::pipeline::profile::expand_home;
+use crate::pipeline::paths::expand_home;
 use crate::sources::file::MEDIA_EXTENSIONS;
 
 pub const DEFAULT_FOLDER: &str = "capture-room";

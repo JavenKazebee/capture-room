@@ -97,7 +97,7 @@ pub fn parse_colour(colour: &str) -> Option<u32> {
 
 /// Settings a preset can save: known title tokens and valid colours.
 pub fn check(settings: &SlateSettings) -> Result<(), String> {
-    if let Some(token) = super::profile::unknown_title_token(&settings.title) {
+    if let Some(token) = super::paths::unknown_title_token(&settings.title) {
         return Err(format!("{token} isn't a slate title token"));
     }
     for (what, colour) in [

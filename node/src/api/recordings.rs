@@ -24,9 +24,8 @@ use crate::api::types::{
 };
 use crate::benchmark;
 use crate::db;
-use crate::pipeline::profile::{
-    available_encoders, missing_encoder, plan_legs, PathVars, RecordingProfile,
-};
+use crate::pipeline::paths::{plan_legs, PathVars};
+use crate::pipeline::profile::{available_encoders, missing_encoder, RecordingProfile};
 use crate::pipeline::slate::{self, LegSlate};
 use crate::session;
 use crate::sources::recording_sessions::{apply_marker_update, MarkError, StopOutcome, StopResult};

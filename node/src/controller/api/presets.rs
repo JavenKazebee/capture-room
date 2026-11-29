@@ -17,7 +17,7 @@ use crate::api::types::{
     ScheduleAction, SlateSettings, SourceTagsRequest, WsEvent,
 };
 use crate::db;
-use crate::pipeline::profile::{plan_legs, unknown_token};
+use crate::pipeline::paths::{plan_legs, unknown_token};
 use crate::pipeline::{recording, slate};
 use crate::state::AppState;
 
