@@ -23,9 +23,9 @@ use gstreamer_video as gst_video;
 use tracing::{info, warn};
 
 use super::monitor::MonitorPipeline;
+use super::paths::segment_number;
 use super::profile::{
-    available_encoders, has_encoder, segment_number, AudioFormat, RecordingProfile, VideoEncoder,
-    PCM_MAX_FILE,
+    available_encoders, has_encoder, AudioFormat, RecordingProfile, VideoEncoder, PCM_MAX_FILE,
 };
 use super::slate;
 use super::timecode::{running_time, stamp_time_of_day, timecode_after};

@@ -12,7 +12,8 @@ use tracing::{error, info, warn};
 
 use crate::api::types::{RecordingStatus, WsEvent};
 use crate::db;
-use crate::sources::manager::{LegFailure, StopJob, StopOutcome, Teardown, Work};
+use crate::sources::manager::{Teardown, Work};
+use crate::sources::recording_sessions::{LegFailure, StopJob, StopOutcome};
 use crate::state::AppState;
 
 /// How long a leg may take to drain to EOS and close its file.

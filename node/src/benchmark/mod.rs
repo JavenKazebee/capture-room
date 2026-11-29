@@ -31,7 +31,7 @@ use crate::api::types::{
 };
 use crate::capacity::{self, Setup};
 use crate::db;
-use crate::pipeline::profile::plan_legs;
+use crate::pipeline::paths::plan_legs;
 use crate::state::AppState;
 
 mod measure;

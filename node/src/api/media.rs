@@ -44,7 +44,7 @@ async fn post_media(
         let session = db::session_get(&state.db, session_id)
             .await?
             .ok_or(ApiError::NotFound("session not found"))?;
-        if !super::node::session_files(&session)
+        if !super::recordings::session_files(&session)
             .iter()
             .flatten()
             .any(|f| *f == path)
@@ -102,7 +102,7 @@ pub(super) async fn add_media(
 async fn get_media_file(
     State(state): State<Arc<AppState>>,
     AxumPath(id): AxumPath<String>,
-    Query(q): Query<super::node::FileQuery>,
+    Query(q): Query<super::recordings::FileQuery>,
     req: Request,
 ) -> ApiResult<Response> {
     let item = db::media_get(&state.db, &id)
@@ -113,7 +113,7 @@ async fn get_media_file(
         return Err(ApiError::NotFound("file is no longer on disk"));
     }
     let mime = mime_guess::from_path(path).first_or_octet_stream();
-    super::node::serve_file(path, mime, q.download.is_some(), req).await
+    super::recordings::serve_file(path, mime, q.download.is_some(), req).await
 }
 
 /// Remove an entry from the library. The file stays on disk.

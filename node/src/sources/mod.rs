@@ -25,6 +25,7 @@ pub mod ndi;
 mod player;
 pub mod portal;
 pub mod privacy;
+pub mod recording_sessions;
 pub mod stream;
 pub mod test;
 pub mod whip;
