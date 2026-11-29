@@ -2,13 +2,13 @@
 import { computed, onMounted, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import { Film, FolderOpen, Loader2 } from '@lucide/vue'
-import { errorMessage } from '@/composables/useApi'
 import { useCapacityStore } from '@/stores/capacity'
 import { useNodesStore } from '@/stores/nodes'
 import { blankLeg, usePresetsStore } from '@/stores/presets'
 import { REPLAY_CODECS } from '@/lib/codecs'
 import { useReplayStore } from '@/stores/replay'
 import { useSourcesStore } from '@/stores/sources'
+import { useSubmit } from '@/composables/useSubmit'
 import type { ConfiguredSourceDto } from '@/types/generated/ConfiguredSourceDto'
 import type { OutputConfig } from '@/types/generated/OutputConfig'
 import type { ReplayCodec } from '@/types/generated/ReplayCodec'
@@ -85,9 +85,6 @@ const maxFeeds = ref(64)
 const stepSecs = ref(20)
 const threshold = ref(0.5)
 
-const saving = ref(false)
-const error = ref<string | null>(null)
-
 onMounted(async () => {
   const configs = await sources.configs(props.nodeId).catch(() => [])
   const channel = configs.find((c) => c.config.type === 'channel')
@@ -103,39 +100,36 @@ const minutes = computed(() => {
   return Math.max(1, Math.round(secs / 60))
 })
 
-async function start() {
-  error.value = null
+const submit = useSubmit(async () => {
+  const forReplay = measure.value === 'replay'
+  const forChannel = measure.value === 'channel'
+  const preset = forReplay || forChannel ? null : (presets.presets.find((p) => p.id === presetId.value) ?? null)
+  await capacity.start(props.nodeId, {
+    preset_id: preset?.id ?? null,
+    preset_name: preset?.name ?? null,
+    outputs: forReplay || forChannel ? [] : preset ? preset.outputs : [blankLeg()],
+    replay: forReplay ? codec.value : null,
+    channel: forChannel ? channelConfigs() : null,
+    media_path: mediaPath.value.trim(),
+    max_feeds: maxFeeds.value,
+    step_secs: stepSecs.value,
+    drop_threshold_pct: threshold.value,
+  })
+  toast.success(`Benchmarking ${nodes.nameOf(props.nodeId)}`)
+  emit('close')
+}, "Couldn't start the benchmark")
+const { saving, error } = submit
+
+function start() {
   if (!mediaPath.value.trim()) {
     error.value = 'Pick the footage to play.'
     return
   }
-  const forReplay = measure.value === 'replay'
-  const forChannel = measure.value === 'channel'
-  if (forReplay && !codecOptions.value.length) {
+  if (measure.value === 'replay' && !codecOptions.value.length) {
     error.value = "This node can't keep replay buffers: it has none of the codecs installed."
     return
   }
-  const preset = forReplay || forChannel ? null : (presets.presets.find((p) => p.id === presetId.value) ?? null)
-  saving.value = true
-  try {
-    await capacity.start(props.nodeId, {
-      preset_id: preset?.id ?? null,
-      preset_name: preset?.name ?? null,
-      outputs: forReplay || forChannel ? [] : preset ? preset.outputs : [blankLeg()],
-      replay: forReplay ? codec.value : null,
-      channel: forChannel ? channelConfigs() : null,
-      media_path: mediaPath.value.trim(),
-      max_feeds: maxFeeds.value,
-      step_secs: stepSecs.value,
-      drop_threshold_pct: threshold.value,
-    })
-    toast.success(`Benchmarking ${nodes.nameOf(props.nodeId)}`)
-    emit('close')
-  } catch (e) {
-    error.value = errorMessage(e, "Couldn't start the benchmark")
-  } finally {
-    saving.value = false
-  }
+  void submit.run()
 }
 </script>
 

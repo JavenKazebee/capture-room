@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue'
 import { toast } from 'vue-sonner'
 import { useSourcesStore } from '@/stores/sources'
-import { notifyError } from '@/lib/notify'
 import { PROFILE_OPTIONS } from '@/lib/decklink'
+import { useSubmit } from '@/composables/useSubmit'
 import type { DecklinkCardDto } from '@/types/generated/DecklinkCardDto'
 import type { DecklinkProfile } from '@/types/generated/DecklinkProfile'
 import FormField from '@/components/FormField.vue'
@@ -14,21 +13,20 @@ const props = defineProps<{ nodeId: string; card: DecklinkCardDto }>()
 const emit = defineEmits<{ changed: [] }>()
 
 const store = useSourcesStore()
-const saving = ref(false)
-
-async function set(v: unknown) {
-  const profile = v as DecklinkProfile
-  if (profile === props.card.profile || saving.value) return
-  saving.value = true
-  try {
+const submit = useSubmit(
+  async (profile: DecklinkProfile) => {
     await store.setDecklinkProfile(props.nodeId, props.card.key, profile)
     toast.success(`${props.card.name} profile changed`)
     emit('changed')
-  } catch (e) {
-    notifyError(`Couldn't change ${props.card.name}'s profile`, e, props.nodeId)
-  } finally {
-    saving.value = false
-  }
+  },
+  () => `Couldn't change ${props.card.name}'s profile`,
+  { notify: true, nodeId: () => props.nodeId },
+)
+const { saving } = submit
+
+function set(v: unknown) {
+  const profile = v as DecklinkProfile
+  if (profile !== props.card.profile) void submit.run(profile)
 }
 </script>
 

@@ -2,8 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { useRecordDeskStore } from '@/stores/recordDesk'
 import { useRecordingsStore } from '@/stores/recordings'
-import { notifyError } from '@/lib/notify'
 import { plural } from '@/lib/format'
+import { useSubmit } from '@/composables/useSubmit'
 import type { MarkerColor } from '@/types/generated/MarkerColor'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -25,7 +25,6 @@ const timecode = computed(() => markers.value.find((m) => m.marker.timecode)?.ma
 
 const note = ref('')
 const color = ref<MarkerColor>('blue')
-const saving = ref(false)
 
 watch(
   () => desk.notePress,
@@ -36,18 +35,18 @@ watch(
   },
 )
 
-async function save() {
-  const press = desk.notePress
-  if (!press || saving.value) return
-  saving.value = true
-  try {
+const submit = useSubmit(
+  async (press: NonNullable<typeof desk.notePress>) => {
     await recordings.updatePress(press, { note: note.value.trim(), color: color.value })
     desk.notePress = null
-  } catch (e) {
-    notifyError("Couldn't save the note", e)
-  } finally {
-    saving.value = false
-  }
+  },
+  "Couldn't save the note",
+  { notify: true },
+)
+const { saving } = submit
+
+function save() {
+  if (desk.notePress) void submit.run(desk.notePress)
 }
 </script>
 

@@ -2,9 +2,9 @@
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { AlertTriangle } from '@lucide/vue'
-import { notifyError } from '@/lib/notify'
 import { useNodesStore } from '@/stores/nodes'
 import { useSettingsStore } from '@/stores/settings'
+import { useSubmit } from '@/composables/useSubmit'
 import type { ClockMode } from '@/types/generated/ClockMode'
 import { Input } from '@/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
@@ -17,7 +17,6 @@ const settings = useSettingsStore()
 const clockSettings = computed(() => settings.clock)
 const clockError = computed(() => (nodes.isController ? settings.clockError : null))
 const ptpDomain = ref(0)
-const savingClock = ref(false)
 
 const loadClock = () => settings.loadClock()
 // `nodes.self`, which says whether this is a controller, arrives after the node list.
@@ -26,17 +25,14 @@ watch(clockSettings, (c) => {
   if (c?.mode.kind === 'ptp') ptpDomain.value = c.mode.domain
 }, { immediate: true })
 
-async function setClockMode(mode: ClockMode) {
-  savingClock.value = true
-  try {
+const { saving: savingClock, run: setClockMode } = useSubmit(
+  async (mode: ClockMode) => {
     await settings.setClockMode(mode)
     toast.success('Clock mode changed; nodes switch once the new clock syncs')
-  } catch (e) {
-    notifyError("Couldn't change the clock mode", e)
-  } finally {
-    savingClock.value = false
-  }
-}
+  },
+  "Couldn't change the clock mode",
+  { notify: true },
+)
 
 function onClockKind(kind: unknown) {
   if (kind === 'controller') setClockMode({ kind: 'controller' })

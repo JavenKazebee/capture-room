@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { toast } from 'vue-sonner'
-import { notifyError } from '@/lib/notify'
 import { useNodesStore } from '@/stores/nodes'
 import { useSettingsStore } from '@/stores/settings'
+import { useSubmit } from '@/composables/useSubmit'
 import type { UpdateChannel } from '@/types/generated/UpdateChannel'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
@@ -13,7 +13,6 @@ const nodes = useNodesStore()
 const settings = useSettingsStore()
 
 const channel = computed(() => nodes.self?.update_channel ?? null)
-const saving = ref(false)
 const confirmingPrerelease = ref(false)
 
 // The toggle follows the node's saved channel, so it stays on Stable while the warning is open
@@ -24,17 +23,14 @@ function onChannel(value: unknown) {
   else void apply(value)
 }
 
-async function apply(value: UpdateChannel) {
-  saving.value = true
-  try {
+const { saving, run: apply } = useSubmit(
+  async (value: UpdateChannel) => {
     await settings.setUpdateChannel(value)
     toast.success(value === 'prerelease' ? 'Pre-releases will be offered as updates' : 'Only stable releases will be offered')
-  } catch (e) {
-    notifyError("Couldn't change the update channel", e)
-  } finally {
-    saving.value = false
-  }
-}
+  },
+  "Couldn't change the update channel",
+  { notify: true },
+)
 </script>
 
 <template>

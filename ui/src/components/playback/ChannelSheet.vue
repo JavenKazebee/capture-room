@@ -8,6 +8,7 @@ import { usePlayoutStore } from '@/stores/playout'
 import { capacityWarningText, useCapacityStore } from '@/stores/capacity'
 import { notifyWarn } from '@/lib/notify'
 import { errorMessage, sourceKey } from '@/composables/useApi'
+import { useSubmit } from '@/composables/useSubmit'
 import { useNodeDevices } from '@/composables/useNodeDevices'
 import { useNodeDecklink } from '@/composables/useNodeDecklink'
 import { useNodeDisplays } from '@/composables/useNodeDisplays'
@@ -55,8 +56,6 @@ const channel = ref<ChannelConfig>(blankChannel())
 const loading = ref(!!props.editing)
 /** The channel couldn't be loaded, or is gone: there's nothing to save over or delete. */
 const unloaded = ref(false)
-const saving = ref(false)
-const error = ref<string | null>(null)
 const confirmDelete = ref(false)
 /** Playing or paused on a clip: deleting takes it off air. */
 const onAir = computed(() => {
@@ -108,7 +107,16 @@ onMounted(async () => {
   }
 })
 
-async function save() {
+const submit = useSubmit(async () => {
+  const req = { name: name.value, config: { type: 'channel' as const, ...channel.value } }
+  const { id } = await sources.save(nodeId.value, props.editing?.id, req)
+  emit('saved', sourceKey(nodeId.value, id))
+  warnLoad(nodeId.value, id, channel.value)
+  emit('close')
+}, 'Save failed.')
+const { saving, error } = submit
+
+function save() {
   if (saving.value || loading.value || unloaded.value) return
   if (!nodeId.value) {
     error.value = 'No node to add it to: none is reachable yet.'
@@ -118,27 +126,7 @@ async function save() {
     error.value = 'Name is required.'
     return
   }
-  const req = { name: name.value, config: { type: 'channel' as const, ...channel.value } }
-  saving.value = true
-  error.value = null
-  try {
-    let id: string
-    if (props.editing) {
-      id = props.editing.id
-      await sources.updateSource(nodeId.value, id, req)
-      toast.success(`Saved ${req.name}`)
-    } else {
-      id = (await sources.createSource(nodeId.value, req)).id
-      toast.success(`Added ${req.name}`)
-    }
-    emit('saved', sourceKey(nodeId.value, id))
-    warnLoad(nodeId.value, id, channel.value)
-    emit('close')
-  } catch (e) {
-    error.value = errorMessage(e, 'Save failed.')
-  } finally {
-    saving.value = false
-  }
+  void submit.run()
 }
 
 /** Warn if the node is near or past its benchmarked capacity with channel `id` running as `config`. */

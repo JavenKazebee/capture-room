@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { toast } from 'vue-sonner'
 import { ChevronLeft } from '@lucide/vue'
 import { useSourcesStore, type ConfiguredKind, type Source } from '@/stores/sources'
 import { nodeAddress, useNodesStore } from '@/stores/nodes'
 import { notifyError } from '@/lib/notify'
-import { errorMessage, sourceKey } from '@/composables/useApi'
+import { sourceKey } from '@/composables/useApi'
+import { useSubmit } from '@/composables/useSubmit'
 import { useLayoutStore } from '@/stores/layout'
 import { withPairedAudio } from '@/lib/deviceAudio'
 import { generateToken } from '@/composables/useAuth'
@@ -77,8 +77,6 @@ const KIND_DESCRIPTIONS: Record<Kind, string> = {
 
 /** False until an edit's config is in. */
 const ready = ref(false)
-const saving = ref(false)
-const formError = ref<string | null>(null)
 /** Which node to create on (or the edited source's). */
 const defaultNode = () => nodes.value.find((n) => n.is_self)?.id ?? nodes.value[0]?.id ?? ''
 const nodeId = ref(props.source?.node_id ?? defaultNode())
@@ -312,37 +310,31 @@ function formConfig(): ConfiguredSourceRequest['config'] {
 }
 
 /** Save and close; returns the saved source, or null if it wasn't. A blank name is filled in by the node. */
+const submit = useSubmit(async () => {
+  const req: ConfiguredSourceRequest = { name: name.value, config: formConfig() }
+  const saved = await store.save(nodeId.value, props.source?.id, req)
+  const lower = (l: string[]) => new Set(l.map((t) => t.toLowerCase()))
+  const was = lower(savedTags)
+  const now = lower(tags.value)
+  await layout.changeTags(
+    [sourceKey(nodeId.value, saved.id)],
+    tags.value.filter((t) => !was.has(t.toLowerCase())),
+    savedTags.filter((t) => !now.has(t.toLowerCase())),
+  )
+  emit('close')
+  return saved
+}, 'Save failed.')
+const { saving, error: formError } = submit
+
+/** Save the form; the source as stored, or undefined if the form is incomplete or the save failed. */
 async function save() {
-  if (saving.value) return null
+  if (saving.value) return undefined
   const problem = formProblem()
   if (problem) {
     formError.value = problem
-    return null
+    return undefined
   }
-  const req: ConfiguredSourceRequest = { name: name.value, config: formConfig() }
-  saving.value = true
-  formError.value = null
-  try {
-    const saved = props.source
-      ? await store.updateSource(nodeId.value, props.source.id, req)
-      : await store.createSource(nodeId.value, req)
-    const lower = (l: string[]) => new Set(l.map((t) => t.toLowerCase()))
-    const was = lower(savedTags)
-    const now = lower(tags.value)
-    await layout.changeTags(
-      [sourceKey(nodeId.value, saved.id)],
-      tags.value.filter((t) => !was.has(t.toLowerCase())),
-      savedTags.filter((t) => !now.has(t.toLowerCase())),
-    )
-    toast.success(`${props.source ? 'Saved' : 'Added'} ${saved.name}`)
-    emit('close')
-    return saved
-  } catch (e) {
-    formError.value = errorMessage(e, 'Save failed.')
-    return null
-  } finally {
-    saving.value = false
-  }
+  return submit.run()
 }
 </script>
 
