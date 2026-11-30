@@ -89,7 +89,6 @@ const groups = computed(() => {
 
 /** Rows in the order they're shown: filtered, sorted, then grouped. */
 const displayedRows = computed(() => groups.value.flatMap((g) => g.rows))
-defineExpose({ displayedRows })
 
 const colspan = computed(() => visibleColumns.value.length + (props.selection ? 1 : 0))
 

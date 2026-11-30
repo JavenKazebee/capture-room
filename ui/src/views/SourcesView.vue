@@ -9,9 +9,7 @@ import { useRecordingsStore } from '@/stores/recordings'
 import { useRecordDeskStore } from '@/stores/recordDesk'
 import { useLayoutStore } from '@/stores/layout'
 import { notifyError } from '@/lib/notify'
-import { registerCommands } from '@/composables/useCommands'
 import { useQueryAction } from '@/composables/useQueryAction'
-import { useTableSelectionCommands } from '@/composables/useTableSelectionCommands'
 import { reloadAll } from '@/composables/useWebSocket'
 import { useSelection } from '@/composables/useSelection'
 import { BulkSkip, bulkToast, runBulk } from '@/lib/bulk'
@@ -114,23 +112,10 @@ function openEdit(src: Source) {
   formOpen.value = true
 }
 
-// From the command palette: `?edit=<source key>` opens that source's settings.
-useQueryAction(['edit'], async ({ edit: key }) => {
-  if (typeof key !== 'string') return
-  await store.ensureLoaded()
-  const src = store.sources.find((s) => s.key === key)
-  if (src) openEdit(src)
-})
-
 // From Checks: `?ndi` opens the NDI senders.
 useQueryAction(['ndi'], () => {
   ndiOpen.value = true
 })
-
-registerCommands(() => [
-  { id: 'sources:add', title: 'Add source', group: 'This page', icon: Plus, keywords: ['new', 'create'], run: openCreate },
-  { id: 'sources:ndi', title: 'Show NDI senders', group: 'This page', icon: RadioTower, keywords: ['ndi', 'network'], run: () => (ndiOpen.value = true) },
-])
 
 const deleting = ref<Source | null>(null)
 
@@ -149,14 +134,6 @@ const deletable = (s: Source) => CONFIGURED_TYPES.includes(s.source_type) && s.s
 const checked = useSelection()
 const checkedSources = computed(() => store.sources.filter((s) => checked.selected.value.has(s.key)))
 const bulkDeleting = ref(false)
-
-const table = ref<{ displayedRows: Source[] }>()
-useTableSelectionCommands({
-  id: 'sources',
-  noun: 'sources',
-  selection: checked,
-  shown: () => (table.value?.displayedRows ?? []).map((s) => s.key),
-})
 
 async function bulkDelete() {
   const result = await runBulk(checkedSources.value, (s) =>
@@ -205,7 +182,6 @@ onMounted(() => store.ensureLoaded())
   <div class="p-4 space-y-3">
     <LoadError :error="store.error" :retry="reloadAll" />
     <DataTable
-      ref="table"
       table-id="sources"
       :columns="columns"
       :rows="store.sources"

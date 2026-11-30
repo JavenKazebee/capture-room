@@ -1,13 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useStorage } from '@vueuse/core'
-import { registerCommands } from '@/composables/useCommands'
 import { useQueryAction } from '@/composables/useQueryAction'
-import { useTableSelectionCommands } from '@/composables/useTableSelectionCommands'
 import { reloadAll } from '@/composables/useWebSocket'
 import { useSecondClock } from '@/composables/useSecondClock'
 import { useViewKeys } from '@/composables/useViewKeys'
-import { Download, Flag, History, Play, Trash2 } from '@lucide/vue'
+import { Download, Flag, Play, Trash2 } from '@lucide/vue'
 import { FetchError } from 'ofetch'
 import { toast } from 'vue-sonner'
 import { downloadUrl, errorMessage, recordingFileUrl } from '@/composables/useApi'
@@ -88,7 +86,7 @@ function select(s: RecordingSession) {
   selectedKey.value = selectedKey.value === key(s) ? null : key(s)
 }
 
-// From the command palette: `?select=<node>/<id>` opens a recording, clearing filters that hide it.
+// From the Record desk's session pane: `?select=<node>/<id>` opens a recording, clearing filters that hide it.
 useQueryAction(['select'], async ({ select: want }) => {
   if (typeof want !== 'string') return
   const s = recordings.sessions.find((x) => key(x) === want)
@@ -103,13 +101,6 @@ useQueryAction(['select'], async ({ select: want }) => {
   document.querySelector(`[data-row-key="${CSS.escape(want)}"]`)?.scrollIntoView({ block: 'nearest' })
 }, { when: () => recordings.sessions.length })
 
-registerCommands(() =>
-  recordings.hasOlder
-    ? [{ id: 'recordings:older', title: 'Load older recordings', group: 'This page', icon: History, keywords: ['more', 'history'], run: loadOlder }]
-    : [],
-)
-
-const table = ref<{ displayedRows: RecordingSession[] }>()
 const detail = ref<InstanceType<typeof RecordingDetail>>()
 
 /** With a recording open, moving through the table opens each row in turn. */
@@ -150,13 +141,6 @@ const columns = computed<Column<RecordingSession>[]>(() => [
 /** Checked rows, for bulk actions (separate from the one open in the detail). */
 const checked = useSelection()
 const checkedSessions = computed(() => recordings.sessions.filter((s) => checked.selected.value.has(key(s))))
-
-useTableSelectionCommands({
-  id: 'recordings',
-  noun: 'recordings',
-  selection: checked,
-  shown: () => (table.value?.displayedRows ?? []).map(key),
-})
 
 const bulkConfirm = ref<'remove' | 'files' | null>(null)
 
@@ -240,7 +224,6 @@ async function loadOlder() {
         <div class="h-full overflow-y-auto p-4 space-y-3">
           <LoadError :error="recordings.error" :retry="reloadAll" />
           <DataTable
-            ref="table"
             table-id="recordings"
             :columns="columns"
             :rows="rows"

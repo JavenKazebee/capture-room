@@ -346,7 +346,6 @@ export const useRecordDeskStore = defineStore('recordDesk', () => {
     tagsKey,
     tagScope,
     taggedKeys,
-    selectTag,
     toggleTag,
     select,
     selectRange,
