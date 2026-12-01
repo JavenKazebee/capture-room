@@ -61,6 +61,9 @@ pub struct RecordingLeg {
     location: PathBuf,
     files: Arc<Mutex<Vec<PathBuf>>>,
     encoder: &'static str,
+    /// The encoder's raw video format, which the monitor converts to once
+    /// for every leg and buffer that wants it.
+    input_format: Option<&'static str>,
     /// Running time of the first video frame recorded; `u64::MAX` until one.
     first_frame: Arc<AtomicU64>,
     base_time: Option<gst::ClockTime>,
@@ -241,6 +244,7 @@ impl RecordingLeg {
             location: path.to_path_buf(),
             files,
             encoder: encoder.element(),
+            input_format: profile.encoder_input_format(encoder),
             first_frame: Arc::new(AtomicU64::new(u64::MAX)),
             base_time: None,
             timecode_pad: video.timecode_pad,
@@ -283,7 +287,7 @@ impl RecordingLeg {
         start_or_reason(pipeline, error, "pipeline failed to start")
             .map_err(|reason| anyhow!("{}: {reason}", self.location.display()))?;
 
-        self.consumer.connect(monitor)?;
+        self.consumer.connect_as(monitor, self.input_format)?;
         info!(path = ?self.location, "recording leg started");
         Ok(())
     }

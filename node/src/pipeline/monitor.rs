@@ -2,7 +2,8 @@
 //!
 //! ```text
 //! source bin ─┬─ vtee ─┬─ valve → videorate → videoscale → jpegenc → ThumbnailStore
-//!             │        └─ appsink = video producer
+//!             │        ├─ appsink = video producer
+//!             │        └─ … one per format consumers ask for (see [`converted`](super::converted))
 //!             └─ atee ─┬─ level → AudioMeter → audio.levels events
 //!                      └─ appsink = audio producer
 //! ```
@@ -11,18 +12,19 @@
 //! frames before scaling and encoding them.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, Context, Result};
 use futures_util::StreamExt;
 use gstreamer::{self as gst, prelude::*};
 use gstreamer_app as gst_app;
-use gstreamer_utils::{ConsumptionLink, StreamProducer};
-use tracing::{error, warn};
+use gstreamer_utils::StreamProducer;
+use tracing::{error, info, warn};
 
 use crate::api::types::MonitorSettingsDto;
 use crate::sources::InputSource;
 
+use super::converted::{Converted, Feed};
 use super::{
     capsfilter, handle_level_message, link_tee, make_el, set_property, set_state, share_clock,
     AudioMeter, FirstError, ThumbnailStore,
@@ -38,6 +40,9 @@ pub struct MonitorPipeline {
     pub audio_meter: AudioMeter,
     pub video: StreamProducer,
     pub audio: StreamProducer,
+    vtee: gst::Element,
+    /// Video converted for consumers, a branch per format.
+    converted: Mutex<Vec<Arc<Converted>>>,
     video_frames: Arc<FrameCount>,
     /// Shown on the source until the monitor restarts: an errored pipeline
     /// has stopped producing.
@@ -155,6 +160,8 @@ impl MonitorPipeline {
             audio_meter,
             video,
             audio,
+            vtee,
+            converted: Mutex::default(),
             video_frames,
             error,
             bus_task,
@@ -205,17 +212,38 @@ impl MonitorPipeline {
         Some(base_time)
     }
 
-    /// Feed `video` and `audio` from the producers, until the links are
+    /// Feed `video` and `audio` from the producers, until the feed is
     /// dropped.
-    pub fn feed(
+    pub fn feed(&self, video: &gst_app::AppSrc, audio: &gst_app::AppSrc) -> Result<Feed> {
+        self.feed_as(None, video, audio)
+    }
+
+    /// [`Self::feed`], with video converted to `format` (a `video/x-raw`
+    /// format name) once for every consumer that asks for it.
+    pub fn feed_as(
         &self,
+        format: Option<&'static str>,
         video: &gst_app::AppSrc,
         audio: &gst_app::AppSrc,
-    ) -> Result<Vec<ConsumptionLink>> {
-        Ok(vec![
-            self.video.add_consumer(video)?,
+    ) -> Result<Feed> {
+        let converted = format.map(|f| self.converted(f)).transpose()?;
+        let video_producer = converted.as_ref().map_or(&self.video, |c| &c.producer);
+        let links = vec![
+            video_producer.add_consumer(video)?,
             self.audio.add_consumer(audio)?,
-        ])
+        ];
+        Ok(Feed::new(links, converted))
+    }
+
+    fn converted(&self, format: &'static str) -> Result<Arc<Converted>> {
+        let mut branches = self.converted.lock().unwrap();
+        if let Some(branch) = branches.iter().find(|b| b.format == format) {
+            return Ok(Arc::clone(branch));
+        }
+        let branch = Arc::new(Converted::add(&self.pipeline, &self.vtee, format)?);
+        info!(format, "converting the source's video for its consumers");
+        branches.push(Arc::clone(&branch));
+        Ok(branch)
     }
 
     pub fn source_format(&self) -> SourceFormat {
@@ -382,7 +410,21 @@ fn add_producer_branch(
     tee: &gst::Element,
     kind: &str,
 ) -> Result<StreamProducer> {
-    let queue = make_el("queue", &format!("{kind}-producer-queue"))?;
+    let queue = producer_queue(&format!("{kind}-producer-queue"), kind == "video")?;
+    let appsink = producer_sink(&format!("{kind}-producer"));
+    pipeline
+        .add_many([&queue, appsink.upcast_ref()])
+        .with_context(|| format!("add {kind} producer"))?;
+    queue
+        .link(&appsink)
+        .with_context(|| format!("link {kind} queue → producer"))?;
+    link_tee(tee, &queue)?;
+    Ok(StreamProducer::from(&appsink))
+}
+
+/// The queue ahead of a producer's appsink.
+pub(super) fn producer_queue(name: &str, video: bool) -> Result<gst::Element> {
+    let queue = make_el("queue", name)?;
     // Leaky, so a stalled producer thread drops its oldest buffers rather
     // than block the tee, which would stall the thumbnail and level branches
     // and, for sources whose audio and video share a thread (NDI), the other
@@ -391,7 +433,7 @@ fn add_producer_branch(
     // are lost either way: here, or at a live source that can't push.
     set_property(&queue, "leaky", "downstream")?;
     queue.set_property("max-size-bytes", 0u32);
-    if kind == "video" {
+    if video {
         // A few frames of jitter at any rate; the default 10 MB cap is less
         // than one 4K frame, so it would drop on any hiccup.
         queue.set_property("max-size-buffers", 5u32);
@@ -402,8 +444,13 @@ fn add_producer_branch(
         queue.set_property("max-size-buffers", 0u32);
         queue.set_property("max-size-time", 500 * gst::ClockTime::MSECOND.nseconds());
     }
-    let appsink = gst_app::AppSink::builder()
-        .name(format!("{kind}-producer"))
+    Ok(queue)
+}
+
+/// The appsink a [`StreamProducer`] fans out from.
+pub(super) fn producer_sink(name: &str) -> gst_app::AppSink {
+    gst_app::AppSink::builder()
+        .name(name)
         // Forward as soon as buffers arrive; recordings don't render.
         .sync(false)
         // Nor wait to start: an async sink holds its first buffer until
@@ -411,15 +458,7 @@ fn add_producer_branch(
         // through the tee waits forever, the thumbnail sink (videorate needs
         // two frames) never prerolls, and the monitor never starts.
         .async_(false)
-        .build();
-    pipeline
-        .add_many([&queue, appsink.upcast_ref()])
-        .with_context(|| format!("add {kind} producer"))?;
-    queue
-        .link(&appsink)
-        .with_context(|| format!("link {kind} queue → producer"))?;
-    link_tee(tee, &queue)?;
-    Ok(StreamProducer::from(&appsink))
+        .build()
 }
 
 /// Counts video frames from a streaming thread, for [`VideoProgress`].
@@ -601,6 +640,79 @@ mod tests {
             s.get::<gst::Fraction>("pixel-aspect-ratio").unwrap(),
             gst::Fraction::new(1, 1)
         );
+    }
+
+    /// Consumers asking for the same format share one convert, get frames
+    /// in that format, and close it when the last leaves.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn consumers_share_a_convert() {
+        gst::init().unwrap();
+        let source = TestSource::new(
+            "t".into(),
+            "t".into(),
+            TestSourceConfig {
+                pattern: VideoTestPattern::Smpte,
+                width: 320,
+                height: 240,
+                fps_num: 30,
+                fps_den: 1,
+                audio_signal: AudioTestSignal::Silence,
+                frequency: 440.0,
+                channels: 2,
+            },
+        );
+        let clock = gst::SystemClock::obtain();
+        let monitor =
+            MonitorPipeline::new(&source, &MonitorSettingsDto::default(), &clock).unwrap();
+
+        let consumer = || {
+            let pipeline = gst::Pipeline::new();
+            let video = super::super::consumer("v");
+            let audio = super::super::consumer("a");
+            let vsink = gst_app::AppSink::builder().sync(false).build();
+            let asink = make_el("fakesink", "as").unwrap();
+            pipeline
+                .add_many([
+                    video.upcast_ref(),
+                    audio.upcast_ref(),
+                    vsink.upcast_ref(),
+                    &asink,
+                ])
+                .unwrap();
+            video.link(&vsink).unwrap();
+            audio.link(&asink).unwrap();
+            pipeline.set_state(gst::State::Playing).unwrap();
+            (pipeline, video, audio, vsink)
+        };
+        let (p1, v1, a1, sink1) = consumer();
+        let (p2, v2, a2, _sink2) = consumer();
+        let feed1 = monitor.feed_as(Some("NV12"), &v1, &a1).unwrap();
+        let feed2 = monitor.feed_as(Some("NV12"), &v2, &a2).unwrap();
+        assert_eq!(monitor.converted.lock().unwrap().len(), 1);
+
+        let sample = tokio::task::spawn_blocking(move || {
+            sink1.try_pull_sample(gst::ClockTime::from_seconds(10))
+        })
+        .await
+        .unwrap()
+        .expect("no converted frame");
+        let caps = sample.caps().unwrap();
+        assert_eq!(
+            caps.structure(0).unwrap().get::<&str>("format").unwrap(),
+            "NV12"
+        );
+
+        let valve = monitor.pipeline.by_name("conv-NV12-valve").unwrap();
+        drop(feed1);
+        assert!(
+            !valve.property::<bool>("drop"),
+            "closed with a consumer left"
+        );
+        drop(feed2);
+        assert!(valve.property::<bool>("drop"), "open with nobody taking it");
+        for p in [p1, p2] {
+            p.set_state(gst::State::Null).unwrap();
+        }
     }
 
     /// A hidden thumbnail stops being made, and starts again when shown.

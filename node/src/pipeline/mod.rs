@@ -9,6 +9,7 @@
 //! 500 ms and drops the oldest when full, so a slow encoder drops frames in
 //! its own leg only.
 
+pub mod converted;
 pub mod monitor;
 pub mod output;
 pub mod paths;
@@ -27,10 +28,11 @@ use std::sync::{Arc, LazyLock, Mutex};
 use anyhow::{Context, Result};
 use gstreamer::{self as gst, glib, prelude::*};
 use gstreamer_app as gst_app;
-use gstreamer_utils::{ConsumptionLink, StreamProducer};
+use gstreamer_utils::StreamProducer;
 use tokio::sync::watch;
 use tracing::warn;
 
+use converted::Feed;
 use monitor::MonitorPipeline;
 
 use crate::api::types::ChannelLevelDto;
@@ -336,8 +338,10 @@ pub(crate) struct ConsumerPipeline {
     pub audio_src: gst_app::AppSrc,
     /// The first error the pipeline hit, as its bus handler keeps it.
     pub error: FirstError,
-    /// Connections to the monitor's producers; dropping one stops the feed.
-    links: Vec<ConsumptionLink>,
+    /// The connection to the monitor's producers; dropping it stops the feed.
+    feed: Option<Feed>,
+    /// Frames the shared convert dropped for earlier feeds.
+    dropped_before: u64,
 }
 
 impl ConsumerPipeline {
@@ -348,13 +352,25 @@ impl ConsumerPipeline {
             video_src: consumer("video-src"),
             audio_src: consumer("audio-src"),
             error: FirstError::default(),
-            links: Vec::new(),
+            feed: None,
+            dropped_before: 0,
         }
     }
 
     /// Start taking `monitor`'s streams.
     pub fn connect(&mut self, monitor: &MonitorPipeline) -> Result<()> {
-        self.links = monitor.feed(&self.video_src, &self.audio_src)?;
+        self.connect_as(monitor, None)
+    }
+
+    /// [`Self::connect`], taking video already converted to `format`, which
+    /// the monitor shares between consumers asking for the same one.
+    pub fn connect_as(
+        &mut self,
+        monitor: &MonitorPipeline,
+        format: Option<&'static str>,
+    ) -> Result<()> {
+        self.disconnect();
+        self.feed = Some(monitor.feed_as(format, &self.video_src, &self.audio_src)?);
         Ok(())
     }
 
@@ -450,7 +466,9 @@ impl ConsumerPipeline {
     }
 
     pub fn disconnect(&mut self) {
-        self.links.clear();
+        if let Some(feed) = self.feed.take() {
+            self.dropped_before += feed.dropped();
+        }
     }
 
     /// Stop the feed, then the pipeline.
@@ -459,11 +477,13 @@ impl ConsumerPipeline {
         let _ = set_state(&self.pipeline, gst::State::Null);
     }
 
-    /// Video frames dropped because the appsrc's 500 ms queue overflowed.
-    /// Read from the appsrc, not the `ConsumptionLink`, whose count also
-    /// includes keyframe waits.
+    /// Video frames dropped because the appsrc's 500 ms queue overflowed,
+    /// or before it by a shared convert that fell behind. Read from the
+    /// appsrc, not the `ConsumptionLink`, whose count also includes keyframe
+    /// waits.
     pub fn dropped_frames(&self) -> u64 {
-        self.video_src.property::<u64>("dropped")
+        let shared = self.dropped_before + self.feed.as_ref().map_or(0, Feed::dropped);
+        self.video_src.property::<u64>("dropped") + shared
     }
 }
 
