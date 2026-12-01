@@ -2,9 +2,6 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { CalendarClock, Pencil, Plus, Power, PowerOff, Square, Trash2 } from '@lucide/vue'
-import { registerCommands } from '@/composables/useCommands'
-import { useQueryAction } from '@/composables/useQueryAction'
-import { useTableSelectionCommands } from '@/composables/useTableSelectionCommands'
 import { useSecondClock } from '@/composables/useSecondClock'
 import { useSelection } from '@/composables/useSelection'
 import { bulkToast, runBulk } from '@/lib/bulk'
@@ -75,22 +72,6 @@ watch(
 
 const editing = ref<ScheduleDto | null | 'new'>(null)
 
-// From the command palette: `?select=<id>` picks a schedule, `?edit=<id>` opens it.
-useQueryAction(['select', 'edit'], ({ select, edit }) => {
-  const id = typeof select === 'string' ? select : typeof edit === 'string' ? edit : null
-  const s = id ? store.schedules.find((x) => x.id === id) : null
-  if (s) {
-    selectedId.value = s.id
-    if (edit !== undefined) editing.value = s
-  }
-}, { when: () => store.loaded })
-
-registerCommands(() =>
-  nodes.isController
-    ? [{ id: 'schedule:new', title: 'New schedule', group: 'This page', icon: Plus, keywords: ['add', 'create'], run: () => (editing.value = 'new') }]
-    : [],
-)
-
 async function setEnabled(s: ScheduleDto, on: boolean) {
   try {
     await store.update(s.id, { ...scheduleInput(s), enabled: on })
@@ -113,15 +94,6 @@ async function destroy(s: ScheduleDto) {
 const checked = useSelection()
 const checkedSchedules = computed(() => store.schedules.filter((s) => checked.selected.value.has(s.id)))
 const bulkDeleting = ref(false)
-
-const table = ref<{ displayedRows: ScheduleDto[] }>()
-useTableSelectionCommands({
-  id: 'schedule',
-  noun: 'schedules',
-  selection: checked,
-  shown: () => (table.value?.displayedRows ?? []).map((s) => s.id),
-  enabled: () => nodes.isController,
-})
 
 async function bulkDelete() {
   const result = await runBulk(checkedSchedules.value, (s) => store.remove(s.id))
@@ -170,7 +142,6 @@ async function stop(s: ScheduleDto) {
     <template v-else>
       <div class="flex-1 min-h-0 overflow-y-auto p-4">
         <DataTable
-          ref="table"
           table-id="schedules"
           :columns="columns"
           :rows="store.schedules"

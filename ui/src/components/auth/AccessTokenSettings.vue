@@ -56,7 +56,6 @@ const { saving, run: save } = useSubmit(
 </script>
 
 <template>
-  <!-- Linked to by its id from the command palette. -->
   <section id="access-token" class="space-y-2 scroll-mt-4">
     <div>
       <h2 class="text-base font-semibold tracking-tight">Access token</h2>

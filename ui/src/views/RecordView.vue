@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useViewKeys } from '@/composables/useViewKeys'
-import { Circle, Eye, FilterX, Flag, ListChecks, PanelRight, Plus, Square, Tag, X } from '@lucide/vue'
+import { Eye, PanelRight, Plus, Tag, X } from '@lucide/vue'
 import { useSessionStorage, useStorage } from '@vueuse/core'
-import { registerCommands, type Command } from '@/composables/useCommands'
 import { useSourcesStore } from '@/stores/sources'
 import { useNodesStore } from '@/stores/nodes'
 import { useLayoutStore } from '@/stores/layout'
@@ -30,13 +29,11 @@ import FeedTile from '@/components/record/FeedTile.vue'
 import ExpandedFeed from '@/components/record/ExpandedFeed.vue'
 import SessionRecordings from '@/components/record/SessionRecordings.vue'
 import MarkerNoteDialog from '@/components/record/MarkerNoteDialog.vue'
-import { useRecordingsStore } from '@/stores/recordings'
 import { useFitTiles } from '@/components/record/useFitTiles'
 import { gridColumns, gridNavTarget } from '@/components/record/gridNav'
 import SourceFormSheet from '@/components/sources/SourceFormSheet.vue'
 
 const sources = useSourcesStore()
-const recordings = useRecordingsStore()
 const nodes = useNodesStore()
 const desk = useRecordDeskStore()
 const layout = useLayoutStore()
@@ -247,34 +244,6 @@ const SHORTCUTS: [string[], string][] = [
 const scopeLive = computed(() => desk.scope.filter((s) => desk.isLive(s)))
 const scopeIdle = computed(() => desk.scope.filter((s) => !desk.isLive(s)))
 const allScope = computed(() => desk.selected.size === 0)
-
-registerCommands(() => {
-  const scope = allScope.value ? 'all visible feeds' : 'the selected feeds'
-  const out: Command[] = []
-  if (scopeIdle.value.length) {
-    out.push({ id: 'record:scope-start', title: `Record ${scope}`, detail: `${scopeIdle.value.length} idle`, group: 'This page', icon: Circle, iconClass: 'text-tally!', keywords: ['start', 'rec', 'bulk'], run: () => desk.bulk('start', scopeIdle.value) })
-  }
-  if (scopeLive.value.length) {
-    out.push({ id: 'record:scope-stop', title: `Stop ${scope}`, detail: `${scopeLive.value.length} recording`, group: 'This page', icon: Square, iconClass: 'text-tally!', keywords: ['end', 'bulk'], run: () => desk.bulk('stop', scopeLive.value) })
-  }
-  if (recordings.activeSessions.length) {
-    out.push({ id: 'record:mark', title: 'Mark every recording', detail: `${recordings.activeSessions.length} recording`, group: 'This page', icon: Flag, shortcut: 'M', keywords: ['marker', 'edit point', 'flag'], run: () => markAll(performance.now()) })
-  }
-  out.push({ id: 'record:add-source', title: 'Add source', group: 'This page', icon: Plus, keywords: ['new', 'create', 'feed'], run: () => (adding.value = true) })
-  out.push({ id: 'record:session-pane', title: paneOpen.value ? "Hide this session's recordings" : "Show this session's recordings", group: 'This page', icon: PanelRight, keywords: ['recordings', 'takes', 'pane', 'sidebar'], run: () => (paneOpen.value = !paneOpen.value) })
-  out.push({ id: 'record:select-all', title: 'Select all visible feeds', group: 'This page', icon: ListChecks, shortcut: shortcut('A'), keywords: ['selection'], run: () => desk.selectAll() })
-  for (const tag of layout.allTags) {
-    out.push({ id: `record:select-tag:${tag}`, title: `Select feeds tagged ${tag}`, group: 'This page', icon: Tag, keywords: ['tag', 'group', 'selection'], run: () => desk.selectTag(tag) })
-  }
-  if (tabStopKey.value) {
-    const many = desk.selected.size > 1 && desk.selected.has(tabStopKey.value)
-    out.push({ id: 'record:tags', title: many ? 'Tag the selected feeds' : 'Tag the focused feed', group: 'This page', icon: Tag, shortcut: 'T', keywords: ['tag', 'group', 'label'], run: () => openTags(tabStopKey.value!) })
-  }
-  if (desk.filtered) {
-    out.push({ id: 'record:clear-filters', title: 'Clear filters', group: 'This page', icon: FilterX, keywords: ['reset', 'show all'], run: () => desk.clearFilters() })
-  }
-  return out
-})
 
 /** Every feed recording here, on any node, filtered out or not. */
 function markAll(pressedAt: number) {

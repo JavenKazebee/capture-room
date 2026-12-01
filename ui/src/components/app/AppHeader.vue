@@ -2,20 +2,16 @@
 import { computed } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { useSecondClock } from '@/composables/useSecondClock'
-import { HardDrive, Search } from '@lucide/vue'
+import { HardDrive } from '@lucide/vue'
 import { wsStatus } from '@/composables/useWebSocket'
 import { formatBytes, formatRate, formatTimeLeft } from '@/lib/format'
 import { LOW_TIME_SECS } from '@/stores/capacity'
-import { shortcut } from '@/lib/keys'
 import { useNodesStore } from '@/stores/nodes'
 import { useRecordingsStore } from '@/stores/recordings'
 import { useStorageStore } from '@/stores/storage'
-import { Kbd } from '@/components/ui/kbd'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import StatusDot from '@/components/common/StatusDot.vue'
 import { workspaces } from './workspaces'
-
-defineEmits<{ command: [] }>()
 
 const router = useRouter()
 const nodes = useNodesStore()
@@ -68,17 +64,6 @@ const runningOut = computed(() => {
     <div class="flex-1" />
 
     <div class="flex items-center gap-1.5">
-      <button
-        class="chip xl:w-52 text-muted-foreground hover:text-foreground"
-        aria-label="Search or run"
-        @click="$emit('command')"
-      >
-        <Search class="size-3.5" />
-        <!-- Narrow windows keep just the icon and shortcut, so the tabs fit. -->
-        <span class="flex-1 text-left max-xl:hidden">Search or run…</span>
-        <Kbd>{{ shortcut('K') }}</Kbd>
-      </button>
-
       <Tooltip v-if="wsStatus !== 'connected'">
         <TooltipTrigger as-child>
           <span class="chip bg-warning/15 text-warning font-medium border-warning/30">

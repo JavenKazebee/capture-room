@@ -4,7 +4,7 @@ import { useRoute, useRouter, type LocationQueryValue } from 'vue-router'
 type QueryValue = LocationQueryValue | LocationQueryValue[] | undefined
 
 /**
- * Act once on a deep link such as `?select=<id>` from the command palette, then clear the
+ * Act once on a deep link such as `?select=<id>`, then clear the
  * query so a reload or Back doesn't act again. Runs while `when` is truthy, and again each
  * time its value changes; `handler` returns `false` to leave the query for a later run
  * (the row it wants hasn't loaded yet).

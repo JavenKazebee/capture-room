@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { onMounted, watch } from 'vue'
 import { RouterView, useRouter } from 'vue-router'
 import { useDocumentVisibility, useEventListener, useIntervalFn } from '@vueuse/core'
 import { startWebSocket } from '@/composables/useWebSocket'
@@ -14,13 +14,11 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import AppHeader from '@/components/app/AppHeader.vue'
 import SignIn from '@/components/auth/SignIn.vue'
 import { authStatus, checkAuth, needsSignIn } from '@/composables/useAuth'
-import CommandPalette from '@/components/app/CommandPalette.vue'
 import DisconnectedOverlay from '@/components/app/DisconnectedOverlay.vue'
 import WhatsNewDialog from '@/components/app/WhatsNewDialog.vue'
 
 const { colorMode } = usePreferences()
 const storage = useStorageStore()
-const commandOpen = ref(false)
 const router = useRouter()
 
 onMounted(async () => {
@@ -60,13 +58,12 @@ useEventListener('keydown', (e: KeyboardEvent) => {
     <SignIn v-if="needsSignIn" />
     <template v-else-if="authStatus">
       <div class="h-svh flex flex-col bg-background text-foreground">
-        <AppHeader @command="commandOpen = true" />
+        <AppHeader />
         <main class="flex-1 min-h-0 overflow-hidden">
           <RouterView />
         </main>
       </div>
 
-      <CommandPalette v-model:open="commandOpen" />
       <DisconnectedOverlay />
       <WhatsNewDialog />
     </template>
