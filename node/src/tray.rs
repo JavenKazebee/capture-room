@@ -284,6 +284,8 @@ pub use imp::{MenuId, Tray};
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod imp {
+    use std::sync::Arc;
+
     use anyhow::Result;
     pub use tray_icon::menu::MenuId;
     use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -339,7 +341,7 @@ mod imp {
                 &PredefinedMenuItem::separator(),
                 &quit,
             ])?;
-            MenuEvent::set_event_handler(Some(move |event: MenuEvent| on_menu(event.id)));
+            MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| on_menu(event.id))));
             let builder = TrayIconBuilder::new()
                 .with_menu(Box::new(menu))
                 .with_tooltip("Capture Room");

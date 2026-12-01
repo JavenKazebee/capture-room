@@ -234,7 +234,6 @@ mod imp {
     use anyhow::{anyhow, bail, Context, Result};
     use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
     use ashpd::desktop::{PersistMode, ResponseError, Session};
-    use ashpd::enumflags2::BitFlags;
     use gstreamer::{self as gst, prelude::*};
     use tracing::{info, warn};
 
@@ -343,7 +342,7 @@ mod imp {
             Ok(proxy) => proxy
                 .available_source_types()
                 .await
-                .is_ok_and(|t| t.contains(SourceType::Monitor)),
+                .is_ok_and(|t| t.contains(SourceType::MONITOR)),
             Err(_) => false,
         }
     }
@@ -398,8 +397,8 @@ mod imp {
             .select_sources(
                 session,
                 SelectSourcesOptions::default()
-                    .set_cursor_mode(CursorMode::Embedded)
-                    .set_sources(BitFlags::from(SourceType::Monitor))
+                    .set_cursor_mode(CursorMode::EMBEDDED)
+                    .set_sources(SourceType::MONITOR)
                     .set_multiple(false)
                     .set_restore_token(token.as_deref())
                     .set_persist_mode(PersistMode::ExplicitlyRevoked),
