@@ -69,9 +69,14 @@ pub struct RecordingLeg {
     base_time: Option<gst::ClockTime>,
     /// The encoder's src pad, stamped with timecode for MOV.
     timecode_pad: Option<gst::Pad>,
-    /// The newest frame written with timecode: its running time and timecode.
-    last_timecode: Arc<Mutex<Option<(gst::ClockTime, gst_video::ValidVideoTimeCode)>>>,
+    /// Each file's first frame with timecode, in order.
+    file_timecodes: FileTimecodes,
 }
+
+/// The running time and timecode of a file's first frame with timecode.
+/// qtmux writes that one timecode into the file's track, which counts on
+/// from it frame by frame: later frames' own stamps aren't in the file.
+type FileTimecodes = Arc<Mutex<Vec<(gst::ClockTime, gst_video::ValidVideoTimeCode)>>>;
 
 /// Called when a splitting leg opens a new file. Runs on a GStreamer
 /// streaming thread, so it must not block.
@@ -192,7 +197,16 @@ impl RecordingLeg {
         let muxer = make_el(profile.muxer_element(), "mux")?;
         set_muxer(&muxer, profile)?;
         let files = Arc::new(Mutex::new(Vec::new()));
-        let sink = file_sink(path, location, profile, &muxer, &files, on_file)?;
+        let file_timecodes = FileTimecodes::default();
+        let sink = file_sink(
+            path,
+            location,
+            profile,
+            &muxer,
+            &files,
+            &file_timecodes,
+            on_file,
+        )?;
 
         let pipeline = &consumer.pipeline;
         pipeline
@@ -248,7 +262,7 @@ impl RecordingLeg {
             first_frame: Arc::new(AtomicU64::new(u64::MAX)),
             base_time: None,
             timecode_pad: video.timecode_pad,
-            last_timecode: Arc::default(),
+            file_timecodes,
         })
     }
 
@@ -277,7 +291,7 @@ impl RecordingLeg {
             });
         }
         if let Some(pad) = &self.timecode_pad {
-            keep_last_timecode(pad, Arc::clone(&self.last_timecode));
+            keep_first_timecode(pad, Arc::clone(&self.file_timecodes));
         }
 
         // The bus handler keeps the reason (e.g. "Could not open file … for writing").
@@ -300,12 +314,18 @@ impl RecordingLeg {
     }
 
     /// The timecode this leg's file carries at `at` on the monitor's clock:
-    /// the newest frame's plus the frames since. `None` without a timecode
-    /// track (not MOV) or before a frame has been written.
+    /// its first frame's plus the frames since, as the file's track counts.
+    /// `None` without a timecode track (not MOV) or before a frame has been
+    /// written.
+    ///
+    /// Counted from the file's first frame, not the newest: time-of-day
+    /// stamps follow the wall clock, which drop-frame counting only roughly
+    /// keeps up with (a drop minute's first frames are all stamped `;02`),
+    /// so counting back from a newer stamp can land frames off the file's.
     pub fn timecode_at(&self, at: gst::ClockTime) -> Option<gst_video::ValidVideoTimeCode> {
         let base = self.base_time?;
-        let (rt, tc) = self.last_timecode.lock().unwrap().clone()?;
         let at_rt = at.checked_sub(base)?;
+        let (rt, tc) = file_timecode_at(&self.file_timecodes.lock().unwrap(), at_rt)?;
         let ns = at_rt.nseconds() as i64 - rt.nseconds() as i64;
         timecode_after(&tc, ns)
     }
@@ -409,12 +429,11 @@ fn drop_until(
     Ok(())
 }
 
-/// Keep the running time and timecode of the newest frame leaving `pad`.
-/// Added after [`stamp_time_of_day`], so it sees that timecode too.
-fn keep_last_timecode(
-    pad: &gst::Pad,
-    last: Arc<Mutex<Option<(gst::ClockTime, gst_video::ValidVideoTimeCode)>>>,
-) {
+/// Keep the running time and timecode of the first frame with timecode
+/// leaving `pad`: the first file's. A splitting leg's later files are added
+/// as splitmuxsink opens them ([`file_sink`]). Added after
+/// [`stamp_time_of_day`], so it sees that timecode too.
+fn keep_first_timecode(pad: &gst::Pad, files: FileTimecodes) {
     pad.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
         let Some(buffer) = info.buffer() else {
             return gst::PadProbeReturn::Ok;
@@ -423,11 +442,44 @@ fn keep_last_timecode(
             .meta::<gst_video::VideoTimeCodeMeta>()
             .map(|m| m.tc());
         let rt = buffer.pts().and_then(|pts| running_time(pad, pts));
-        if let (Some(tc), Some(rt)) = (tc, rt) {
-            *last.lock().unwrap() = Some((rt, tc));
+        let (Some(tc), Some(rt)) = (tc, rt) else {
+            return gst::PadProbeReturn::Ok;
+        };
+        let mut files = files.lock().unwrap();
+        if files.is_empty() {
+            files.push((rt, tc));
         }
-        gst::PadProbeReturn::Ok
+        gst::PadProbeReturn::Remove
     });
+}
+
+/// The file showing running time `at`: the last to start by then, or the
+/// first for a moment before any.
+fn file_timecode_at(
+    files: &[(gst::ClockTime, gst_video::ValidVideoTimeCode)],
+    at: gst::ClockTime,
+) -> Option<(gst::ClockTime, gst_video::ValidVideoTimeCode)> {
+    files
+        .iter()
+        .rev()
+        .find(|(rt, _)| *rt <= at)
+        .or_else(|| files.first())
+        .cloned()
+}
+
+/// The running time and timecode of a new file's first sample, as
+/// splitmuxsink's `format-location-full` hands it over.
+fn sample_timecode(
+    sample: &gst::Sample,
+) -> Option<(gst::ClockTime, gst_video::ValidVideoTimeCode)> {
+    let buffer = sample.buffer()?;
+    let tc = buffer.meta::<gst_video::VideoTimeCodeMeta>()?.tc();
+    let pts = buffer.pts()?;
+    let rt = sample
+        .segment()
+        .and_then(|s| s.downcast_ref::<gst::ClockTime>())
+        .map_or(Some(pts), |s| s.to_running_time(pts))?;
+    Some((rt, tc))
 }
 
 /// Drop `src`'s buffers due before the first video frame [`drop_until`] let
@@ -634,6 +686,7 @@ fn file_sink(
     profile: &RecordingProfile,
     muxer: &gst::Element,
     files: &Arc<Mutex<Vec<PathBuf>>>,
+    file_timecodes: &FileTimecodes,
     on_file: OnLegFile,
 ) -> Result<gst::Element> {
     let Some(template) = &profile.segment_template else {
@@ -661,8 +714,22 @@ fn file_sink(
     let template = template.clone();
     let first = path.to_path_buf();
     let leg_files = Arc::clone(files);
-    split.connect("format-location", false, move |args| {
+    let file_timecodes = Arc::clone(file_timecodes);
+    split.connect("format-location-full", false, move |args| {
         let index = args[1].get::<u32>().unwrap_or(0);
+        // The first file's is kept by `keep_first_timecode`, which also
+        // covers a leg that doesn't split. The first sample is the video's.
+        if index > 0 {
+            if let Some(tc) = args[2]
+                .get::<Option<gst::Sample>>()
+                .ok()
+                .flatten()
+                .as_ref()
+                .and_then(sample_timecode)
+            {
+                file_timecodes.lock().unwrap().push(tc);
+            }
+        }
         // The first file is the leg's own path.
         let file = match index {
             0 => first.clone(),
@@ -1090,8 +1157,22 @@ mod tests {
         .unwrap();
         let on_error: OnLegError = Arc::new(|_, e| panic!("leg failed: {e}"));
         let on_file: OnLegFile = Arc::new(|| {});
-        // An hour off this machine's own mapping, as a controller's might be.
-        let offset = crate::clock::local_utc_offset_us(&clock).unwrap() + 3_600_000_000;
+        // An hour off this machine's own mapping, as a controller's might be,
+        // and set so the recording crosses into a drop-frame minute about
+        // 300 ms in: frames from just before it then have a later frame
+        // stamped `;02` to be counted back from.
+        let fps = gst::Fraction::new(30000, 1001);
+        let now_us = clock.time().unwrap().useconds() as i64;
+        let hour_off = now_us + crate::clock::local_utc_offset_us(&clock).unwrap() + 3_600_000_000;
+        let mut minute = (hour_off.div_euclid(60_000_000) + 1) * 60_000_000;
+        while time_of_day(minute, fps)
+            .unwrap()
+            .minutes()
+            .is_multiple_of(10)
+        {
+            minute += 60_000_000;
+        }
+        let offset = minute - now_us - 300_000;
         let legs = start_legs(
             &monitor,
             "tc",
@@ -1104,21 +1185,16 @@ mod tests {
         .unwrap();
         tokio::time::sleep(Duration::from_millis(1000)).await;
         let first = legs[0].first_frame().expect("nothing recorded");
-        // A marker gets the timecode written on the frame at its moment.
-        // Within a frame: under load a live source's timestamps jitter, and
-        // each frame is stamped from its own.
-        let fps = gst::Fraction::new(30000, 1001);
+        // A marker gets the timecode the file shows at its moment: the first
+        // frame's, counted on. Not each frame's own time of day, which the
+        // file doesn't carry and which drop-frame counting drifts from.
+        let first_tc = time_of_day(first.useconds() as i64 + offset, fps).unwrap();
         let marked = |frame: u64| {
             let at = first + gst::ClockTime::from_nseconds(frame * 1_001_000_000 / 30);
             let got = legs[0].timecode_at(at).expect("no timecode");
-            let want = time_of_day(at.useconds() as i64 + offset, fps).unwrap();
-            let apart = got
-                .frames_since_daily_jam()
-                .abs_diff(want.frames_since_daily_jam());
-            assert!(
-                apart <= 1,
-                "marker at frame {frame}: {got}, file has {want}"
-            );
+            let mut want = first_tc.clone();
+            want.add_frames(frame as i64);
+            assert_eq!(got.to_string(), want.to_string(), "marker at frame {frame}");
         };
         marked(0);
         marked(20);
@@ -1127,12 +1203,7 @@ mod tests {
         }
         let _ = monitor.stop();
 
-        let want = time_of_day(
-            first.useconds() as i64 + offset,
-            gst::Fraction::new(30000, 1001),
-        )
-        .unwrap()
-        .to_string();
+        let want = first_tc.to_string();
         assert!(want.contains(';'), "drop-frame: {want}");
         // Read back with ffprobe where it's installed.
         match std::process::Command::new("ffprobe")
@@ -1162,6 +1233,116 @@ mod tests {
                 );
             }
             Err(_) => println!("no ffprobe: not reading the file back"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A splitting MOV leg counts each file's timecode from that file's own
+    /// first frame, as its track does.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn split_mov_files_count_timecode_from_their_own_start() {
+        gst::init().unwrap();
+        let source = TestSource::new(
+            "t".into(),
+            "t".into(),
+            TestSourceConfig {
+                pattern: VideoTestPattern::Smpte,
+                width: 320,
+                height: 180,
+                fps_num: 30000,
+                fps_den: 1001,
+                audio_signal: AudioTestSignal::Tone,
+                frequency: 440.0,
+                channels: 2,
+            },
+        );
+        let clock = gst::SystemClock::obtain();
+        let monitor =
+            MonitorPipeline::new(&source, &MonitorSettingsDto::default(), &clock).unwrap();
+        while monitor.video_frames() == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let dir =
+            std::env::temp_dir().join(format!("capture-room-tc-split-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut profile = RecordingProfile::from_output(&PresetOutputInput {
+            name: "a".into(),
+            codec: VideoCodec::H264,
+            container: Container::Mov,
+            resolution: None,
+            framerate: None,
+            bitrate_kbps: None,
+            chroma: ChromaSubsampling::Yuv420,
+            path_template: String::new(),
+            preview: false,
+            advanced: OutputAdvanced::default(),
+        })
+        .unwrap();
+        // Tiny files and short GOPs: a new file at each keyframe.
+        profile.advanced.split_gb = Some(0.000_01);
+        profile.advanced.keyframe_secs = Some(0.5);
+        profile.segment_template = Some(dir.join("tc-{segment}.mov").to_string_lossy().into());
+        let on_error: OnLegError = Arc::new(|_, e| panic!("leg failed: {e}"));
+        let on_file: OnLegFile = Arc::new(|| {});
+        let offset = crate::clock::local_utc_offset_us(&clock).unwrap();
+        let legs = start_legs(
+            &monitor,
+            "tc-split",
+            &[(dir.join("tc.mov"), profile)],
+            &on_error,
+            &on_file,
+            None,
+            Some(offset),
+        )
+        .unwrap();
+        let fps = gst::Fraction::new(30000, 1001);
+        let frame = gst::ClockTime::from_nseconds(1_001_000_000 / 30);
+        let started = clock.time().unwrap();
+        let starts = loop {
+            let starts = legs[0].file_timecodes.lock().unwrap().clone();
+            if starts.len() >= 2 {
+                break starts;
+            }
+            assert!(
+                clock.time().unwrap() < started + gst::ClockTime::from_seconds(10),
+                "never split: {} file(s)",
+                starts.len()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        let base = legs[0].base_time.unwrap();
+        for (rt, tc) in &starts {
+            let want = time_of_day((base + *rt).useconds() as i64 + offset, fps).unwrap();
+            assert_eq!(tc.to_string(), want.to_string(), "a file's first timecode");
+        }
+        let (second, tc) = &starts[1];
+        let got = legs[0].timecode_at(base + *second).unwrap();
+        assert_eq!(
+            got.to_string(),
+            tc.to_string(),
+            "at the second file's start"
+        );
+        // The frame before is the first file's last, counted on from its start.
+        let (first, first_tc) = &starts[0];
+        let mut want = first_tc.clone();
+        let frames = ((*second - *first).nseconds() + frame.nseconds() / 2) / frame.nseconds();
+        want.add_frames(frames as i64 - 1);
+        let got = legs[0].timecode_at(base + *second - frame).unwrap();
+        assert_eq!(got.to_string(), want.to_string(), "at the first file's end");
+
+        for leg in legs {
+            leg.stop(Duration::from_secs(5)).await.unwrap();
+        }
+        let _ = monitor.stop();
+        // Read the second file back with ffprobe where it's installed.
+        if let Ok(out) = std::process::Command::new("ffprobe")
+            .args(["-v", "error", "-select_streams", "v:0"])
+            .args(["-show_entries", "stream_tags=timecode", "-of", "csv=p=0"])
+            .arg(dir.join(format!("tc-{}.mov", segment_number(1))))
+            .output()
+        {
+            let got = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            assert_eq!(got, tc.to_string(), "the second file's timecode");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
