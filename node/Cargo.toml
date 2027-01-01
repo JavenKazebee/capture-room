@@ -36,7 +36,7 @@ gstreamer-rtsp-server = "0.23"
 gstreamer-utils = "0.23"
 gstreamer-video = { version = "0.23", features = ["v1_16"] }
 hex = "0.4"
-mdns-sd = "0.22"
+mdns-sd = "0.23"
 mime_guess = "2"
 minisign-verify = "0.3"
 rcgen = "0.14"
@@ -72,12 +72,12 @@ block2 = "0.6"
 libc = "0.2"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-tray-icon = "0.27"
+tray-icon = "0.29"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "6", default-features = false, features = ["proxy", "tokio"] }
 # The tray icon (`tray`): a StatusNotifierItem over D-Bus.
-ksni = { version = "0.3", default-features = false, features = ["tokio", "blocking"] }
+ksni = { version = "0.4", default-features = false, features = ["tokio", "blocking"] }
 # Monitor geometry for X11 screen sources (`sources::x11`); winit already uses it.
 x11rb = { version = "0.14", features = ["randr"] }
 # Wayland screen sources (`sources::portal`): the ScreenCast portal.
